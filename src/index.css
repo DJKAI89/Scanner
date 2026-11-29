@@ -343,7 +343,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:#f1f5f9;color:#0f172
 
 /* Settings: section list + one section at a time */
 .settings-layout{display:block}
-.settings-nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none}
+.settings-nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}   /* wrap, never scroll sideways: every section stays visible on a phone */
 .settings-nav .sn{border:none;background:#e2e8f0;color:#334155;border-radius:16px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;font-family:inherit}
 .settings-nav .sn.on{background:#0f172a;color:#fff}
 .setting-card[hidden]{display:none}
