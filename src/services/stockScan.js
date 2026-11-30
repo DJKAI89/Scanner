@@ -215,65 +215,11 @@ export async function runPicksScan(ctx, callbacks) {
   const mtfDaily = {};   // 1-year daily candles per instrument, reused by the timeframe stage (saves a call each)
   let candleOK = 0;
   const CANDLE_BATCH = 3;
-  for (let b=0; b<top20.length; b+=CANDLE_BATCH) {
-    const batch = top20.slice(b, b+CANDLE_BATCH);
-    setPickProgress(`Step 4/5: Candles ${b+1}–${Math.min(b+CANDLE_BATCH,top20.length)}/20...`);
-    const fetched = await Promise.allSettled(
-      batch.map((inst,idx) => sleep(idx*220).then(() =>
-        fetchCandles(inst.key,from60,today,'day',token,onTokenExpired)
-          .then(candles=>({inst,candles}))
-      ))
-    );
-    for (const res of fetched) {
-      if (res.status!=='fulfilled') { lg('Candle batch error: '+res.reason,'w'); continue; }
-      const {inst, candles} = res.value;
-      if (candles.length>=5) {
-        const candlesLong = candles;                           // newest-first, up to ~1 year
-        mtfDaily[inst.key] = candles;
-        const closesLong  = candlesLong.map(c=>+c[4]).reverse(); // oldest-first
-        const candlesS    = candlesLong.slice(0, SHORT_N);      // the window every existing indicator used before
-        const closes      = candlesS.map(c=>+c[4]).reverse();
-        const rc       = candlesS.slice(0,20);
-        const avgVol20 = rc.reduce((s,x)=>s+(+x[5]||0),0)/Math.max(1,rc.length);
-        const turnoverCr = rc.length ? rc.reduce((s,x)=>s+(+x[4])*(+x[5]||0),0)/rc.length/1e7 : null;
-        const _macd    = calcMACD(closes);
-        const _bb      = calcBBSqueeze(closes);
-        const _adx     = calcADX(candlesS);
-        const _vwapB   = calcVWAPBands(candlesS);
-        const _rsiDiv  = calcRSIDivergence(candlesS);   // HTML passes candles, not closes
-        const instLtp = inst._q?.last_price || 0;
-        const isAboveMA = (cls, p) => cls.length >= p ? cls[cls.length-1] > cls.slice(-p).reduce((a,b)=>a+b,0)/p : null;
-        const _ema   = calcEMACrossover(closesLong);
-        const _cross = calcRecentCross(closesLong, 5);
-        tech[inst.s] = {
-          rsi:      calcRSI(closes),
-          macdBull: _macd ? _macd.bullish : (closes.length>=35 ? (calcEMA(closes,12)-calcEMA(closes,26))>0 : null),
-          macd:     _macd,
-          bb:       _bb,
-          adx:      _adx,
-          vwapBands:_vwapB,
-          rsiDiv:   _rsiDiv,
-          a50:      isAboveMA(closesLong, 50),
-          a200:     isAboveMA(closesLong, 200),
-          ema50: _ema?.ema50 || null, ema200: _ema?.ema200 || null,
-          goldenCrossRecent: !!_cross.golden, deathCrossRecent: !!_cross.death,
-          ltUptrend: !!(_ema && closesLong.length>=200 && _ema.e50>_ema.e200 && closesLong[closesLong.length-1]>_ema.e200),
-          ltDowntrend: !!(_ema && closesLong.length>=200 && _ema.e50<_ema.e200 && closesLong[closesLong.length-1]<_ema.e200),
-          turnoverCr: turnoverCr!=null ? +turnoverCr.toFixed(2) : null,
-          atr:      calcATR(candlesS),
-          patterns: detectPatterns(candlesS),
-          avgVol20, sr: calcSR(candlesLong), vwap: calcVWAP(candlesS),   // sr: pivots/support/resistance use only the newest bars; the full history gives a real 52-week high/low
-          candles: candlesS, closes,
-        };
-        candleOK++;
-      }
-    }
-    if (b+CANDLE_BATCH<top20.length) await sleep(300);
-  }
-  lg(`✅ Candle data: ${candleOK}/${top20.length} stocks`,'o');
 
-  // Step 5 — Pre-build secMap from ALL quoted (exact HTML)
-  setPickProgress('Step 5/5: Calculating scores...');
+  // ── Score as we go ───────────────────────────────────────────
+  // Sector breadth map, scoring state and the per-stock scorer are set up BEFORE the candle loop so each
+  // candle batch can be scored and shown immediately. byVol order is unchanged (top-20 first, then the rest),
+  // so scores are identical to scoring everything at the end.
   const secMap = {};
   for (const item of byVol) {
     const sec = getSector(item.s);
@@ -283,21 +229,11 @@ export async function runPicksScan(ctx, callbacks) {
     const _cp = getChgPct(item._q);
     if (Number.isFinite(_cp)) { secMap[sec].sum += _cp; secMap[sec].n++; }
   }
-
-  // Multi-timeframe context for every candidate that has candle data. Fetched BEFORE scoring so the grade is
-  // part of the confidence the calibration / adaptive / ML layers and the signal gate all work from (it used
-  // to be applied afterwards as a late overlay, which the ML ranker and the gate never saw).
-  setPickProgress('Step 5/5: Multi-timeframe check...');
   const mtfCtx = {};
-  await Promise.allSettled(byVol.filter(it => tech[it.s]?.candles?.length && it._q?.last_price > 0).map(async (it) => {
-    mtfCtx[it.key] = await getMtf({ key: it.key, price: it._q.last_price, token, onTokenExpired, daily: mtfDaily[it.key], lg });
-  }));
-  const mtfLoaded = Object.values(mtfCtx).filter(Boolean).length;
-  lg(`MTF: ${mtfLoaded} of ${Object.keys(mtfCtx).length} candidates have timeframe data`, mtfLoaded ? 'o' : 'w');
-
-  // Score ALL byVol stocks (exact HTML — stocks beyond top20 get empty tech={})
   const allScored=[], results=[];
-  for (const item of byVol) {
+  const scanId = Date.now();
+  const scoredKeys = new Set();
+  const scoreItem = (item) => {
     const q   = item._q;
     const ltp = q.last_price;
     const high= q.ohlc?.high||ltp, low=q.ohlc?.low||ltp, vol=q.volume||0;
@@ -504,6 +440,79 @@ export async function runPicksScan(ctx, callbacks) {
     if (passes && rec!=='AVOID') results.push(scored);
     secMap[sec].g+=rec==='BUY'||rec==='STRONG BUY'?1:0;
   }
+  const publishInterim = () => {
+    if (typeof setPicks !== 'function' || !results.length) return;
+    setPicks([...results].sort((a,b)=>b.conf-a.conf).slice(0,12).map(p=>({...p,_scanId:scanId})));
+  };
+
+  for (let b=0; b<top20.length; b+=CANDLE_BATCH) {
+    const batch = top20.slice(b, b+CANDLE_BATCH);
+    setPickProgress(`Step 4/5: Candles ${b+1}–${Math.min(b+CANDLE_BATCH,top20.length)}/20...`);
+    const fetched = await Promise.allSettled(
+      batch.map((inst,idx) => sleep(idx*220).then(() =>
+        fetchCandles(inst.key,from60,today,'day',token,onTokenExpired)
+          .then(candles=>({inst,candles}))
+      ))
+    );
+    for (const res of fetched) {
+      if (res.status!=='fulfilled') { lg('Candle batch error: '+res.reason,'w'); continue; }
+      const {inst, candles} = res.value;
+      if (candles.length>=5) {
+        const candlesLong = candles;                           // newest-first, up to ~1 year
+        mtfDaily[inst.key] = candles;
+        const closesLong  = candlesLong.map(c=>+c[4]).reverse(); // oldest-first
+        const candlesS    = candlesLong.slice(0, SHORT_N);      // the window every existing indicator used before
+        const closes      = candlesS.map(c=>+c[4]).reverse();
+        const rc       = candlesS.slice(0,20);
+        const avgVol20 = rc.reduce((s,x)=>s+(+x[5]||0),0)/Math.max(1,rc.length);
+        const turnoverCr = rc.length ? rc.reduce((s,x)=>s+(+x[4])*(+x[5]||0),0)/rc.length/1e7 : null;
+        const _macd    = calcMACD(closes);
+        const _bb      = calcBBSqueeze(closes);
+        const _adx     = calcADX(candlesS);
+        const _vwapB   = calcVWAPBands(candlesS);
+        const _rsiDiv  = calcRSIDivergence(candlesS);   // HTML passes candles, not closes
+        const instLtp = inst._q?.last_price || 0;
+        const isAboveMA = (cls, p) => cls.length >= p ? cls[cls.length-1] > cls.slice(-p).reduce((a,b)=>a+b,0)/p : null;
+        const _ema   = calcEMACrossover(closesLong);
+        const _cross = calcRecentCross(closesLong, 5);
+        tech[inst.s] = {
+          rsi:      calcRSI(closes),
+          macdBull: _macd ? _macd.bullish : (closes.length>=35 ? (calcEMA(closes,12)-calcEMA(closes,26))>0 : null),
+          macd:     _macd,
+          bb:       _bb,
+          adx:      _adx,
+          vwapBands:_vwapB,
+          rsiDiv:   _rsiDiv,
+          a50:      isAboveMA(closesLong, 50),
+          a200:     isAboveMA(closesLong, 200),
+          ema50: _ema?.ema50 || null, ema200: _ema?.ema200 || null,
+          goldenCrossRecent: !!_cross.golden, deathCrossRecent: !!_cross.death,
+          ltUptrend: !!(_ema && closesLong.length>=200 && _ema.e50>_ema.e200 && closesLong[closesLong.length-1]>_ema.e200),
+          ltDowntrend: !!(_ema && closesLong.length>=200 && _ema.e50<_ema.e200 && closesLong[closesLong.length-1]<_ema.e200),
+          turnoverCr: turnoverCr!=null ? +turnoverCr.toFixed(2) : null,
+          atr:      calcATR(candlesS),
+          patterns: detectPatterns(candlesS),
+          avgVol20, sr: calcSR(candlesLong), vwap: calcVWAP(candlesS),   // sr: pivots/support/resistance use only the newest bars; the full history gives a real 52-week high/low
+          candles: candlesS, closes,
+        };
+        candleOK++;
+      }
+    }
+    // Timeframe check + scoring for just this batch, then show whatever passed so far.
+    await Promise.allSettled(batch.filter(it => tech[it.s]?.candles?.length && it._q?.last_price > 0).map(async (it) => {
+      mtfCtx[it.key] = await getMtf({ key: it.key, price: it._q.last_price, token, onTokenExpired, daily: mtfDaily[it.key], lg });
+    }));
+    for (const it of batch) { scoreItem(it); scoredKeys.add(it.key); }
+    publishInterim();
+    if (b+CANDLE_BATCH<top20.length) await sleep(300);
+  }
+  lg(`✅ Candle data: ${candleOK}/${top20.length} stocks`,'o');
+  const mtfLoaded = Object.values(mtfCtx).filter(Boolean).length;
+  lg(`MTF: ${mtfLoaded} of ${Object.keys(mtfCtx).length} candidates have timeframe data`, mtfLoaded ? 'o' : 'w');
+
+  // Remaining stocks (beyond the top 20) have no candle data — score them now (same as before).
+  setPickProgress('Step 5/5: Calculating scores...');
+  for (const item of byVol) { if (!scoredKeys.has(item.key)) scoreItem(item); }
 
   // Log score distribution (same as HTML)
   const confBuckets={0:0,30:0,40:0,50:0,60:0,70:0,80:0};
@@ -537,7 +546,6 @@ export async function runPicksScan(ctx, callbacks) {
   }
 
   const topSec=Object.entries(secMap).filter(([,v])=>v.c>0).sort((a,b)=>(b[1].g/b[1].c)-(a[1].g/a[1].c))[0]?.[0]||'Mixed';
-  const scanId = Date.now();
   const nextPicks = finalPicks.map((pick) => ({ ...pick, _scanId: scanId }));
   const secChgAvg = {};
   for (const [sec, v] of Object.entries(secMap)) if (v.n > 0) secChgAvg[sec] = { avg: +(v.sum / v.n).toFixed(2), n: v.n };

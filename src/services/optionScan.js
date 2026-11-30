@@ -309,7 +309,13 @@ export async function runOptionsScan(ctx, caches, callbacks) {
   // 0.40/15 defaults once enough logged option signals exist to sweep them.
   const cfg = effectiveOptionCfg(cfgIn, mlModels);
   const { prevAvgIVCache, prevPCRCache } = caches;
-  const { setProgress, setMarketCtxMap, setVix } = callbacks;
+  const { setProgress, setMarketCtxMap, setVix, onGroup } = callbacks;
+  const scanId = Date.now();
+  // Stamp + publish a finished group immediately so the page can show it while the scan continues.
+  const emitGroup = (group) => {
+    if (typeof onGroup !== 'function') return;
+    onGroup({ ...group, _scanId: scanId, picks: group.picks.map((pick, index) => ({ ...pick, _scanId: scanId, _scanIndex: index })) });
+  };
 
   // ── F&O-eligible universe: prefer the live stocks.json list (all ~500 stocks,
   // each carrying its own lot/step) and fall back to the static NIFTY50 list only
@@ -446,7 +452,9 @@ export async function runOptionsScan(ctx, caches, callbacks) {
     const picksWithFII = onePerIdea(scoreAndFilterPicks(allIdxPicks, { fiiData, adaptWeights, mlModels, confCalibration, regime: idxRegime, volRegimeShift: idxVolRegimeShift, cfg, maxPain, spot, oiWalls }));
 
     lg(`${idx.name}: ${expiriesToScan.length} expiry(s) → ${allIdxPicks.length} raw → ${picksWithFII.length} ≥${cfg.minOptConf}% | composite=${richCtx.compositeScore} pcr=${pcr}`, 'o');
-    built.push({ name: idx.name, spot, spotChg, picks: picksWithFII, expiry, expiries: expiriesToScan, chain, maxPain, oiWalls, pcr, pcrTrend, ivTrend });
+    const idxGroup = { name: idx.name, spot, spotChg, picks: picksWithFII, expiry, expiries: expiriesToScan, chain, maxPain, oiWalls, pcr, pcrTrend, ivTrend };
+    built.push(idxGroup);
+    emitGroup(idxGroup);
   }
 
   // ── Step 3: Stock F&O options ────────────────────────────
@@ -511,7 +519,9 @@ export async function runOptionsScan(ctx, caches, callbacks) {
         });
         if (!r.ok) continue; // reason already logged
         if (r.picks.length) {
-          built.push({ name:inst.s, spot, spotChg, picks:r.picks, expiry:r.expiry, expiries:r.expiries, chain:r.chain, maxPain:r.maxPain, oiWalls:calcOIWalls(r.chain), pcr:r.pcr, pcrTrend:r.stkCtx.pcrTrend, ivTrend:r.ivTrend, type:'stock', fullName:inst.n });
+          const stkGroup = { name:inst.s, spot, spotChg, picks:r.picks, expiry:r.expiry, expiries:r.expiries, chain:r.chain, maxPain:r.maxPain, oiWalls:calcOIWalls(r.chain), pcr:r.pcr, pcrTrend:r.stkCtx.pcrTrend, ivTrend:r.ivTrend, type:'stock', fullName:inst.n };
+          built.push(stkGroup);
+          emitGroup(stkGroup);
           lg(`${inst.s}: ${r.expiries.length} expiry(s) → ${r.rawCount} raw → ${r.picks.length} signals`, 'o');
         }
       } catch(e) { lg(inst.s + ' opts: ' + e.message, 'w'); }
@@ -522,7 +532,6 @@ export async function runOptionsScan(ctx, caches, callbacks) {
   setProgress(`Step ${totalSteps}/${totalSteps}: Calculating signals + applying FII bias...`);
   const withTrend = built.reduce((s, g) => s + g.picks.filter(p => p.trendAligned).length, 0);
   const total     = built.reduce((s, g) => s + g.picks.length, 0);
-  const scanId = Date.now();
   const nextGroups = built.map((group) => ({
     ...group,
     _scanId: scanId,
