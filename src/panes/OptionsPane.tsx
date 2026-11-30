@@ -1,5 +1,5 @@
 import RiskBanner from '../components/RiskBanner.jsx';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Spinner, ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
 import ScanProgress from '../components/ScanProgress';
@@ -11,6 +11,7 @@ import { useMarketFeed } from '../hooks/useMarketFeed';
 import { AccentCard, CardHeader, LevelsStrip, ProgressStat, MetricGrid, MetricMini, SignalTags, FooterNote, Banner, contextTags, KpiStrip, MtfTags } from '../components/cardKit';
 import Icon from '../components/Icon.jsx';
 import { ConfidenceBreakdown } from '../components/ConfidenceBreakdown';
+import { optionsStore, useScanStore, isFresh } from '../services/scanStore';
 import { runOptionsScan, getOptionKey, withLiveOI, calcStructure, VIX_KEY } from '../services/optionScan';
 
 const OPT_FILTERS = [
@@ -229,6 +230,9 @@ function OptionCard({ pick, cfg: cardCfg }) {
 }
 
 
+// Survive page switches: IV/PCR trend caches live at module level.
+const prevAvgIVCache = { current: {} }, prevPCRCache = { current: {} };
+
 export default function OptionsPane() {
   const isDesktop = useIsDesktop();
   const {
@@ -236,17 +240,14 @@ export default function OptionsPane() {
     activeTab, setScanning, setStatusDot, setStatusTxt, stocks, vixHistorySeries,
   } = useApp();
   const accessToken = resolveAccessToken(token);
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState('');
-  const [groups, setGroups]     = useState([]);
-  const [vix, setVix]           = useState(0);
+  // Scan state lives in optionsStore (not component state) so the scan keeps
+  // running and keeps its results when the user opens another page.
+  const { loading, error, groups, vix, progress, updTime, scanId: optionsScanId, marketCtxMap } = useScanStore(optionsStore);
   const [filter, setFilter]     = useState('all');
-  const [progress, setProgress] = useState('');
-  const [updTime, setUpdTime]   = useState('');
-  const [optionsScanId, setOptionsScanId] = useState(0);
-  const [marketCtxMap, setMarketCtxMap] = useState({});
-  const loadingRef = useRef(false);
-  const prevAvgIVCache = useRef({}), prevPCRCache = useRef({});
+  const setVix = (v) => optionsStore.set({ vix: v });
+  const setUpdTime = (v) => optionsStore.set({ updTime: v });
+  const setProgress = (v) => optionsStore.set({ progress: v });
+  const setMarketCtxMap = (v) => optionsStore.set({ marketCtxMap: v });
   // Index spot cards (Nifty/BankNifty/Sensex/FinNifty) were removed below —
   // the global Ticker header now covers that. VIX still needs its own live
   // feed here since Ticker doesn't show it, but the 4 index keys no longer
@@ -258,6 +259,7 @@ export default function OptionsPane() {
     accessToken, liveKeys, liveKeys.length > 0, { pollFallback: true }
   );
   const optionLiveKeys = useMemo(() => {
+    if (loading) return []; // don't re-subscribe on every streamed group; subscribe once the scan ends
     const keys = [];
     for (const g of groups) {
       for (const row of g.chain || []) {
@@ -268,7 +270,7 @@ export default function OptionsPane() {
       }
     }
     return [...new Set(keys)].slice(0, 1200);
-  }, [groups]);
+  }, [groups, loading]);
   const { lastPrices: liveOptionPrices } = useMarketFeed(
     accessToken, optionLiveKeys, optionLiveKeys.length > 0, { pollFallback: false, mode: 'full' }
   );
@@ -278,7 +280,7 @@ export default function OptionsPane() {
     return { ...g, chain, ...calcStructure(chain) };
   }), [groups, liveOptionPrices]);
 
-  useEffect(() => { if (accessToken && marketStatus.open) loadOptions(); }, [accessToken, marketStatus.open]); // eslint-disable-line
+  useEffect(() => { if (accessToken && marketStatus.open) loadOptions(false); }, [accessToken, marketStatus.open]); // eslint-disable-line
   useEffect(() => {
     const onScan = () => {
       if (activeTab === 'options') loadOptions(true);
@@ -295,26 +297,27 @@ export default function OptionsPane() {
   }, [liveIndexPrices]);
 
   // ── OPTIONS SCAN — thin wrapper around services/optionScan.runOptionsScan ──
-  async function loadOptions() {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+  async function loadOptions(force = true) {
+    if (optionsStore.running) return;                       // already scanning (even if started from another page)
+    if (!force && isFresh(optionsStore.get().lastScanAt)) return; // auto-open: reuse recent results
+    optionsStore.running = true;
     setScanning(true); setStatusDot('scan'); setStatusTxt('Scanning options...');
-    setLoading(true); setError('');
-    setGroups([]);
-    setUpdTime('');
+    optionsStore.set({ loading: true, error: '', groups: [], updTime: '' });
     try {
       const ctx = { accessToken, cfg, stocks, fiiData, adaptWeights, mlModels, confCalibration, gh, onTokenExpired, lg, vixHistorySeries };
       const caches = { prevAvgIVCache, prevPCRCache };
-      const callbacks = { setProgress, setMarketCtxMap, setVix };
+      const callbacks = {
+        setProgress, setMarketCtxMap, setVix,
+        // Show each index / stock as soon as it is analysed.
+        onGroup: (g) => optionsStore.set((st) => ({ groups: [...st.groups, g] })),
+      };
       const { groups: nextGroups, scanId, withTrend } = await runOptionsScan(ctx, caches, callbacks);
-      setOptionsScanId(scanId);
-      setGroups(nextGroups);
+      optionsStore.set({ scanId, groups: nextGroups, updTime: 'Updated: ' + getIST(), lastScanAt: Date.now() });
       updateBadge('options', withTrend > 0 ? withTrend + ' signals' : '—');
-      setUpdTime('Updated: ' + getIST());
       setStatusDot('live'); setStatusTxt('Live');
     } catch (e) {
-      setError(e.message); setStatusDot('err'); setStatusTxt('Error'); lg('Options error: ' + e.message, 'e');
-    } finally { setLoading(false); setScanning(false); loadingRef.current = false; }
+      optionsStore.set({ error: e.message }); setStatusDot('err'); setStatusTxt('Error'); lg('Options error: ' + e.message, 'e');
+    } finally { optionsStore.set({ loading: false }); setScanning(false); optionsStore.running = false; }
   }
 
   const { txt: vixTxt } = interpVIX(vix);
@@ -384,7 +387,7 @@ export default function OptionsPane() {
       <RiskBanner />
       {!marketStatus.open && <MarketClosedBanner msg={marketStatus.msg || '🔔 NSE Market Closed'} />}
       {error && <ErrorBanner title="⚠ Options Error" message={error} onRetry={() => loadOptions(true)} />}
-      {loading ? (
+      {loading && (
         <ScanProgress title="Scanning F&O options" message={progress} accent="#f59e0b" accentDark="#b45309"
           steps={{ 3: ['Market', 'Indices', 'Signals'], 4: ['Market', 'Indices', 'F&O stocks', 'Signals'] }}
           weights={{ 3: [0.15, 0.55, 0.30], 4: [0.10, 0.30, 0.50, 0.10] }}
@@ -394,7 +397,8 @@ export default function OptionsPane() {
             { re: /options \(\d+\/\d+\)/i, from: 0.12, to: 1 },     // step 3, rest: scanning each stock
           ]}
           hint="5-min intraday · EMA 9/21 · Composite Score · PCR trend · IV trend · Max Pain · OI Walls · Smart SL/Target" />
-      ) : (
+      )}
+      {(!loading || groups.length > 0) && (
         <div>
           {updTime && <LastUpdated time={updTime} />}
 

@@ -1,7 +1,8 @@
 import RiskBanner from '../components/RiskBanner.jsx';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Spinner, ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
+import { picksStore, breakoutStore, useScanStore, isFresh } from '../services/scanStore';
 import ScanProgress from '../components/ScanProgress';
 import StockCard from '../components/StockCard.jsx';
 import { PicksTable, useIsDesktop } from '../components/DataTables.jsx';
@@ -576,25 +577,15 @@ export default function StocksPane() {
            stocks, fiiInterp, setTickerStats, confCalibration, adaptWeights, mlModels, vixHistorySeries } = useApp();
 
   const [mode, setMode]               = useState('picks');
-  const [picksLoading, setPicksLoading] = useState(false);
-  const [picksError, setPicksError]     = useState('');
-  const [picks, setPicks]               = useState([]);
+  // Scan state lives in stores (not component state) so scans keep running and
+  // keep their results when the user opens another page.
+  const { loading: picksLoading, error: picksError, picks, scanStats, time: picksTime, progress: pickProgress, scanId: picksScanId } = useScanStore(picksStore);
+  const { loading: boLoading, error: boError, cards: boCards, stats: boStats, time: boTime, progress: boProgress } = useScanStore(breakoutStore);
   const [pickFilter, setPickFilter]     = useState('all');
   const isDesktop = useIsDesktop();
-  const [scanStats, setScanStats]       = useState(null);
-  const [picksTime, setPicksTime]       = useState('');
-  const [pickProgress, setPickProgress] = useState('');
-  const [picksScanId, setPicksScanId]   = useState(0);
-  const [boLoading, setBoLoading]     = useState(false);
-  const [boError, setBoError]         = useState('');
-  const [boCards, setBoCards]         = useState([]);
-  const [boStats, setBoStats]         = useState(null);
-  const [boTime, setBoTime]           = useState('');
-  const [boProgress, setBoProgress]   = useState('');
   const [boFilter, setBoFilter]       = useState('all');
   const [popupStock, setPopupStock]   = useState(null); // breakout chart popup
   const [popupPick,  setPopupPick]    = useState(null); // stock picks chart popup
-  const scanInProgress = useRef(false);
 
   // ── Index WebSocket ──────────────────────────────────────────
   const { lastPrices: liveIndexPrices } = useMarketFeed(
@@ -629,14 +620,14 @@ export default function StocksPane() {
   );
 
   useEffect(() => {
-    const onScan = () => { mode==='breakout' ? runBreakout() : runPicks(); };
+    const onScan = () => { mode==='breakout' ? runBreakout() : runPicks(true); };
     document.addEventListener('scanner:scan', onScan);
     return () => document.removeEventListener('scanner:scan', onScan);
   }, [mode]); // eslint-disable-line
 
   useEffect(() => {
     if (!token) return;
-    if (marketStatus.open) setTimeout(() => runPicks(), 2000);
+    if (marketStatus.open) setTimeout(() => runPicks(false), 2000);
   }, [token]); // eslint-disable-line
 
   // ── PICKS SCAN — thin wrapper around services/stockScan.runPicksScan ──
@@ -648,47 +639,51 @@ export default function StocksPane() {
     return true;
   });
 
-  async function runPicks() {
-    if (scanInProgress.current) return;
-    scanInProgress.current = true;
+  async function runPicks(force = true) {
+    if (picksStore.running) return;                          // already scanning (even if started from another page)
+    if (!force && isFresh(picksStore.get().lastScanAt)) return; // auto-open: reuse recent results
+    picksStore.running = true;
     setScanning(true); setStatusDot('scan'); setStatusTxt('Scanning...');
-    setPicksLoading(true); setPicksError('');
-    setPickProgress('');
+    picksStore.set({ loading: true, error: '', progress: '' });
     try {
       const ctx = {
         token, stocks, cfg, gh, niftyLTP, niftyChgPct, vixLTP, onTokenExpired, lg,
         marketStatus, confCalibration, adaptWeights, mlModels, fiiInterp, vixHistorySeries,
       };
-      const callbacks = { setPickProgress, setPicks };
-      const { picks: nextPicks, scanStats: stats, vixVal } = await runPicksScan(ctx, callbacks);
-      setPicks(nextPicks);
-      setPicksScanId(Date.now());
-      setScanStats(stats);
+      const callbacks = {
+        setPickProgress: (v) => picksStore.set({ progress: v }),
+        // Accepts an array (picks found so far) or an updater fn (late intraday enrichment).
+        setPicks: (v) => picksStore.set((st) => ({ picks: typeof v === 'function' ? v(st.picks) : v })),
+      };
+      const { picks: nextPicks, scanStats: stats, scanId, vixVal } = await runPicksScan(ctx, callbacks);
+      picksStore.set({ picks: nextPicks, scanId, scanStats: stats, time: 'Updated: ' + getIST(), lastScanAt: Date.now() });
       setTickerStats({ vix: vixVal, pcr: stats.pcr, sentiment: stats.sent, sentSc: stats.sentSc, topSec: stats.topSec });
       updateBadge('stocks', String(nextPicks.length));
-      setPicksTime('Updated: ' + getIST());
       setStatusDot('live'); setStatusTxt('Live');
     } catch(e) {
-      setPicksError(e.message); setStatusDot('err'); setStatusTxt('Error');
+      picksStore.set({ error: e.message }); setStatusDot('err'); setStatusTxt('Error');
       lg('Scan error: '+e.message,'e');
     } finally {
-      setPicksLoading(false); setScanning(false); scanInProgress.current=false;
+      picksStore.set({ loading: false }); setScanning(false); picksStore.running = false;
     }
   }
 
   // ── BREAKOUT SCAN — thin wrapper around services/stockScan.runBreakoutScan ──
   async function runBreakout() {
-    if (boLoading) return;
-    setBoLoading(true); setBoError(''); setBoProgress('Fetching quotes...');
+    if (breakoutStore.running) return;
+    breakoutStore.running = true;
+    breakoutStore.set({ loading: true, error: '', progress: 'Fetching quotes...' });
     try {
       const ctx = { token, stocks, cfg, onTokenExpired, lg, marketStatus, scanStats, vixHistorySeries };
-      const callbacks = { setBoProgress, setBoCards };
+      const callbacks = {
+        setBoProgress: (v) => breakoutStore.set({ progress: v }),
+        setBoCards: (v) => breakoutStore.set((st) => ({ cards: typeof v === 'function' ? v(st.cards) : v })),
+      };
       const { boStats: stats } = await runBreakoutScan(ctx, callbacks);
-      setBoStats(stats);
-      setBoTime('Scanned: ' + getIST());
+      breakoutStore.set({ stats, time: 'Scanned: ' + getIST() });
       updateBadge('stocks', stats.total+' 🚀');
-    } catch(e) { setBoError(e.message); lg('Breakout error: '+e.message,'e'); }
-    finally { setBoLoading(false); }
+    } catch(e) { breakoutStore.set({ error: e.message }); lg('Breakout error: '+e.message,'e'); }
+    finally { breakoutStore.set({ loading: false }); breakoutStore.running = false; }
   }
 
   const filteredCards=boCards.filter(r=>{
