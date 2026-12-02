@@ -755,15 +755,7 @@ export default function StocksPane() {
                   <div className="sc-sub" style={{color:'#64748b'}}>{scanStats?.topSec||'Run scan'} leads</div>
                 </div>
               </div>
-
-              {fiiInterp&&(
-                <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:8,padding:'8px 14px',marginBottom:10}}>
-                  <div style={{fontSize:10,color:'#94a3b8',marginBottom:3}}>FII/DII FLOW</div>
-                  <div style={{fontWeight:800,fontSize:14,color:fiiInterp.color}}>{fiiInterp.label}</div>
-                  <div style={{fontSize:10,color:'#64748b',marginTop:2}}>{fiiInterp.detail}</div>
-                </div>
-              )}
-
+              
               {picksTime&&<LastUpdated time={picksTime}/>}
               {picks.length>0&&(
                 <div className="chip-row">
