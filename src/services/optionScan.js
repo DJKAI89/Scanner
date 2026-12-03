@@ -504,12 +504,17 @@ export async function runOptionsScan(ctx, caches, callbacks) {
     // Reuse quotes already fetched during ranking — no need to refetch.
     const foSpots2 = allSpots;
 
-    for (let fi = 0; fi < foStocks.length; fi++) {
+    // Scan a few stocks at a time (each one is ~6 sequential API calls, so this cuts the wait a lot
+    // while staying well inside Upstox rate limits). Results stream out as each stock finishes;
+    // the final list is put back into rank order.
+    const STOCK_CONCURRENCY = 3;
+    const stockOut = new Array(foStocks.length).fill(null);
+    let nextIdx = 0, doneCnt = 0;
+    const scanOne = async (fi) => {
       const inst = foStocks[fi];
-      setProgress(`Step 3/${totalSteps}: ${inst.s} options (${fi+1}/${foStocks.length})...`);
       try {
         const q = foSpots2[inst.key]; const spot = q?.last_price || 0;
-        if (spot < 1) { lg(inst.s + ': no spot', 'w'); continue; }
+        if (spot < 1) { lg(inst.s + ': no spot', 'w'); return; }
         const spotChg = getChgPct(q);
         // Same scan the Analyse Stock page runs (scanStockOptions above) — one implementation.
         const r = await scanStockOptions({
@@ -517,15 +522,27 @@ export async function runOptionsScan(ctx, caches, callbacks) {
           deps: { accessToken, cfg, fiiData, adaptWeights, mlModels, confCalibration, onTokenExpired, lg, vixHistorySeries },
           env: { niftyBull, vixVal, ctxMap, prevPCRCache, prevAvgIVCache },
         });
-        if (!r.ok) continue; // reason already logged
+        if (!r.ok) return; // reason already logged
         if (r.picks.length) {
           const stkGroup = { name:inst.s, spot, spotChg, picks:r.picks, expiry:r.expiry, expiries:r.expiries, chain:r.chain, maxPain:r.maxPain, oiWalls:calcOIWalls(r.chain), pcr:r.pcr, pcrTrend:r.stkCtx.pcrTrend, ivTrend:r.ivTrend, type:'stock', fullName:inst.n };
-          built.push(stkGroup);
+          stockOut[fi] = stkGroup;
           emitGroup(stkGroup);
           lg(`${inst.s}: ${r.expiries.length} expiry(s) → ${r.rawCount} raw → ${r.picks.length} signals`, 'o');
         }
       } catch(e) { lg(inst.s + ' opts: ' + e.message, 'w'); }
-    }
+    };
+    const worker = async () => {
+      while (true) {
+        const fi = nextIdx++;
+        if (fi >= foStocks.length) return;
+        setProgress(`Step 3/${totalSteps}: ${foStocks[fi].s} options (${Math.min(doneCnt + 1, foStocks.length)}/${foStocks.length})...`);
+        await scanOne(fi);
+        doneCnt++;
+        setProgress(`Step 3/${totalSteps}: ${foStocks[fi].s} options done (${doneCnt}/${foStocks.length})...`);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(STOCK_CONCURRENCY, foStocks.length) }, worker));
+    for (const g of stockOut) if (g) built.push(g);
   }
 
   // ── Step final: Sort + apply FII bias ───────────────────

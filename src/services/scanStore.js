@@ -28,12 +28,14 @@ export const isFresh = (ts) => !!ts && Date.now() - ts < FRESH_MS;
 
 export const optionsStore = createScanStore({
   loading: false, error: '', groups: [], vix: 0, progress: '', updTime: '',
-  scanId: 0, marketCtxMap: {}, lastScanAt: 0,
+  scanId: 0, marketCtxMap: {}, lastScanAt: 0, startedAt: 0,
+  hits: {}, seenKeys: null, // hits: SL/target reached since scan · seenKeys: picks of previous scan (for NEW badge)
 });
 export const picksStore = createScanStore({
   loading: false, error: '', picks: [], scanStats: null, time: '',
-  progress: '', scanId: 0, lastScanAt: 0,
+  progress: '', scanId: 0, lastScanAt: 0, startedAt: 0,
+  hits: {}, seenKeys: null,
 });
 export const breakoutStore = createScanStore({
-  loading: false, error: '', cards: [], stats: null, time: '', progress: '',
+  loading: false, error: '', cards: [], stats: null, time: '', progress: '', startedAt: 0,
 });
