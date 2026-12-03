@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Spinner, ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
 import { picksStore, breakoutStore, useScanStore, isFresh } from '../services/scanStore';
+import { StaleBadge, SortBar, useLevelHits, markNew } from '../components/scanKit.jsx';
 import ScanProgress from '../components/ScanProgress';
 import StockCard from '../components/StockCard.jsx';
 import { PicksTable, useIsDesktop } from '../components/DataTables.jsx';
@@ -579,9 +580,10 @@ export default function StocksPane() {
   const [mode, setMode]               = useState('picks');
   // Scan state lives in stores (not component state) so scans keep running and
   // keep their results when the user opens another page.
-  const { loading: picksLoading, error: picksError, picks, scanStats, time: picksTime, progress: pickProgress, scanId: picksScanId } = useScanStore(picksStore);
-  const { loading: boLoading, error: boError, cards: boCards, stats: boStats, time: boTime, progress: boProgress } = useScanStore(breakoutStore);
+  const { loading: picksLoading, error: picksError, picks, scanStats, time: picksTime, progress: pickProgress, scanId: picksScanId, lastScanAt, startedAt, hits } = useScanStore(picksStore);
+  const { loading: boLoading, error: boError, cards: boCards, stats: boStats, time: boTime, progress: boProgress, startedAt: boStartedAt } = useScanStore(breakoutStore);
   const [pickFilter, setPickFilter]     = useState('all');
+  const [pickSort, setPickSort]         = useState('default');
   const isDesktop = useIsDesktop();
   const [boFilter, setBoFilter]       = useState('all');
   const [popupStock, setPopupStock]   = useState(null); // breakout chart popup
@@ -631,20 +633,37 @@ export default function StocksPane() {
   }, [token]); // eslint-disable-line
 
   // ── PICKS SCAN — thin wrapper around services/stockScan.runPicksScan ──
-  const visiblePicks = picks.filter(p => {
+  const PICK_SORTS: [string, string][] = [['default', 'Default'], ['conf', 'Confidence'], ['rr', 'R:R'], ['chg', 'Change %'], ['risk', 'Low risk']];
+  const PICK_SORT_FN = {
+    conf: (a, b) => (b.conf || 0) - (a.conf || 0),
+    rr:   (a, b) => (b.pot?.rr || 0) - (a.pot?.rr || 0),
+    chg:  (a, b) => (b.chgPct || 0) - (a.chgPct || 0),
+    risk: (a, b) => (a.risk || 0) - (b.risk || 0),
+  };
+  const filteredPicks = picks.filter(p => {
     const rec = String(p.rec || p.signal || '');
     if (pickFilter === 'buy')  return /BUY/i.test(rec);
     if (pickFilter === 'sell') return /SELL|AVOID/i.test(rec);
     if (pickFilter === 'conf') return (p.conf || 0) >= 60;
     return true;
   });
+  const sortedPicks = pickSort === 'default' ? filteredPicks : [...filteredPicks].sort(PICK_SORT_FN[pickSort]);
+  const visiblePicks = sortedPicks.map(p => { const h = hits[p.key || p.s]; return h ? { ...p, _hit: h } : p; });
+
+  // Watch live prices: flag a pick once it reaches its stop-loss or target.
+  const stockLevelItems = React.useMemo(() => picks.map(p => ({
+    id: p.key || p.s, price: stockPrices[p.key]?.ltp, ref: p.ltp || p.entry, sl: p.sl, target: p.target,
+  })).filter(it => it.price > 0), [picks, stockPrices]);
+  useLevelHits(picksStore, stockLevelItems, !picksLoading);
 
   async function runPicks(force = true) {
     if (picksStore.running) return;                          // already scanning (even if started from another page)
     if (!force && isFresh(picksStore.get().lastScanAt)) return; // auto-open: reuse recent results
     picksStore.running = true;
     setScanning(true); setStatusDot('scan'); setStatusTxt('Scanning...');
-    picksStore.set({ loading: true, error: '', progress: '' });
+    const prevSeen = picksStore.get().seenKeys; // previous scan's picks → NEW badge
+    const pickKey = (p) => p.key || p.s;
+    picksStore.set({ loading: true, error: '', progress: '', hits: {}, startedAt: Date.now() });
     try {
       const ctx = {
         token, stocks, cfg, gh, niftyLTP, niftyChgPct, vixLTP, onTokenExpired, lg,
@@ -653,10 +672,11 @@ export default function StocksPane() {
       const callbacks = {
         setPickProgress: (v) => picksStore.set({ progress: v }),
         // Accepts an array (picks found so far) or an updater fn (late intraday enrichment).
-        setPicks: (v) => picksStore.set((st) => ({ picks: typeof v === 'function' ? v(st.picks) : v })),
+        setPicks: (v) => picksStore.set((st) => ({ picks: typeof v === 'function' ? v(st.picks) : markNew(v, prevSeen, pickKey) })),
       };
       const { picks: nextPicks, scanStats: stats, scanId, vixVal } = await runPicksScan(ctx, callbacks);
-      picksStore.set({ picks: nextPicks, scanId, scanStats: stats, time: 'Updated: ' + getIST(), lastScanAt: Date.now() });
+      const markedPicks = markNew(nextPicks, prevSeen, pickKey);
+      picksStore.set({ picks: markedPicks, scanId, scanStats: stats, time: 'Updated: ' + getIST(), lastScanAt: Date.now(), seenKeys: new Set(markedPicks.map(pickKey)) });
       setTickerStats({ vix: vixVal, pcr: stats.pcr, sentiment: stats.sent, sentSc: stats.sentSc, topSec: stats.topSec });
       updateBadge('stocks', String(nextPicks.length));
       setStatusDot('live'); setStatusTxt('Live');
@@ -672,7 +692,7 @@ export default function StocksPane() {
   async function runBreakout() {
     if (breakoutStore.running) return;
     breakoutStore.running = true;
-    breakoutStore.set({ loading: true, error: '', progress: 'Fetching quotes...' });
+    breakoutStore.set({ loading: true, error: '', progress: 'Fetching quotes...', startedAt: Date.now() });
     try {
       const ctx = { token, stocks, cfg, onTokenExpired, lg, marketStatus, scanStats, vixHistorySeries };
       const callbacks = {
@@ -723,7 +743,7 @@ export default function StocksPane() {
         <div>
           {!marketStatus.open&&<MarketClosedBanner msg={marketStatus.msg||'🔔 NSE Market Closed'}/>}
           {picksError&&<ErrorBanner title="⚠ Scan Error" message={picksError} onRetry={runPicks}/>}
-          {picksLoading && <ScanProgress title="Scanning stocks" message={pickProgress} accent="#3b82f6" accentDark="#1d4ed8"
+          {picksLoading && <ScanProgress title="Scanning stocks" startedAt={startedAt} message={pickProgress} accent="#3b82f6" accentDark="#1d4ed8"
             steps={['Market', 'PCR', 'Quotes', 'Candles', 'Scoring']} weights={[0.05, 0.10, 0.20, 0.50, 0.15]}
             hint="EMA · RSI · MACD · ADX · VWAP · Delivery · Confluence · ML rank" />}
           {!picksLoading||picks.length>0?(
@@ -755,8 +775,17 @@ export default function StocksPane() {
                   <div className="sc-sub" style={{color:'#64748b'}}>{scanStats?.topSec||'Run scan'} leads</div>
                 </div>
               </div>
-              
+
+              {fiiInterp&&(
+                <div style={{background:'#fff',border:'1px solid #e2e8f0',borderRadius:8,padding:'8px 14px',marginBottom:10}}>
+                  <div style={{fontSize:10,color:'#94a3b8',marginBottom:3}}>FII/DII FLOW</div>
+                  <div style={{fontWeight:800,fontSize:14,color:fiiInterp.color}}>{fiiInterp.label}</div>
+                  <div style={{fontSize:10,color:'#64748b',marginTop:2}}>{fiiInterp.detail}</div>
+                </div>
+              )}
+
               {picksTime&&<LastUpdated time={picksTime}/>}
+              {!picksLoading&&<StaleBadge ts={lastScanAt} marketOpen={marketStatus.open}/>}
               {picks.length>0&&(
                 <div className="chip-row">
                   {[['all','All'],['buy','Buy'],['sell','Sell / Avoid'],['conf','Conf 60+']].map(([id,lbl])=>(
@@ -765,9 +794,10 @@ export default function StocksPane() {
                   <span className="chip-note">{visiblePicks.length} of {picks.length} signals</span>
                 </div>
               )}
+              {picks.length>0&&<SortBar value={pickSort} onChange={setPickSort} options={PICK_SORTS}/>}
               <div className="sec-hdr">
                 <h3>Professional Picks{picks.length>0?` · ${picks.length} signal${picks.length===1?'':'s'}`:''}</h3>
-                <span>Conf≥{cfg.minStockConf||50}% · Pot≥{cfg.pot||3}% · Risk&lt;{cfg.risk||55}% · R:R≥{cfg.rr||1.2} · EV&gt;0 · Sorted by Confidence</span>
+                <span>Conf≥{cfg.minStockConf||50}% · Pot≥{cfg.pot||3}% · Risk&lt;{cfg.risk||55}% · R:R≥{cfg.rr||1.2} · EV&gt;0</span>
               </div>
               {wsConnected&&<div style={{fontSize:10,marginBottom:8,color:'#16a34a',fontWeight:600}}>⚡ Picks live via {wsMode==='ws'?'WebSocket':'REST polling'} — {topKeys.length} instruments</div>}
               {picks.length===0
@@ -789,7 +819,7 @@ export default function StocksPane() {
       {mode==='breakout'&&(
         <div>
           {boError&&<ErrorBanner title="⚠ Breakout Error" message={boError} onRetry={runBreakout}/>}
-          {boLoading?<ScanProgress title="Breakout scanner" message={boProgress} accent="#7c3aed" accentDark="#5b21b6"
+          {boLoading?<ScanProgress title="Breakout scanner" startedAt={boStartedAt} message={boProgress} accent="#7c3aed" accentDark="#5b21b6"
             phases={[{ label: 'Quotes', re: /quotes|websocket/i }, { label: 'Candles', re: /candles/i }, { label: 'Signals', re: /computing|signals/i }]}
             weights={[0.2, 0.6, 0.2]} hint="EMA 50/200 · PDH/PDL · Supertrend · Vol · 52Wk · Gap · NR7 · BB · RS · Wick" />:(
             <div>

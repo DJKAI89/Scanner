@@ -12,6 +12,8 @@ import { AccentCard, CardHeader, LevelsStrip, ProgressStat, MetricGrid, MetricMi
 import Icon from '../components/Icon.jsx';
 import { ConfidenceBreakdown } from '../components/ConfidenceBreakdown';
 import { optionsStore, useScanStore, isFresh } from '../services/scanStore';
+import { StaleBadge, SortBar, StatusBadges, CompactBody, useLevelHits, markNew } from '../components/scanKit.jsx';
+import { sendNotification } from '../services/stockScan';
 import { runOptionsScan, getOptionKey, withLiveOI, calcStructure, VIX_KEY } from '../services/optionScan';
 
 const OPT_FILTERS = [
@@ -22,6 +24,16 @@ const OPT_FILTERS = [
 ];
 
 import { OptionsTable, useIsDesktop } from '../components/DataTables.jsx';
+
+const OPT_SORTS = [['default', 'Default'], ['conf', 'Confidence'], ['rr', 'R:R'], ['delta', 'Delta'], ['ai', 'AI win']];
+const SORT_FN = {
+  conf:  (a, b) => (b.confidence || 0) - (a.confidence || 0),
+  rr:    (a, b) => (b.rr || 0) - (a.rr || 0),
+  delta: (a, b) => Math.abs(b.delta || 0) - Math.abs(a.delta || 0),
+  ai:    (a, b) => (b.mlProbability ?? -1) - (a.mlProbability ?? -1),
+};
+const pickId  = (p) => `${p.und}|${p.strike}|${p.type}|${p.expiry}`;
+const INDEX_NAMES = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY'];
 
 function OptionCard({ pick, cfg: cardCfg }) {
   const { openSignalSymbols } = useApp();
@@ -101,6 +113,7 @@ function OptionCard({ pick, cfg: cardCfg }) {
 
   return (
     <AccentCard dir={dir}>
+      <StatusBadges pick={pick} />
       {pick._fallback && (
         <Banner tone="amber" icon="⚠" title="Below filter threshold" detail={
           pick.aiBlock
@@ -130,6 +143,17 @@ function OptionCard({ pick, cfg: cardCfg }) {
         { label: 'EXPIRY', value: dte == null ? '—' : dte === 0 ? 'TODAY' : `${dte}d`, color: dte != null && dte <= 1 ? '#dc2626' : dte != null && dte <= 3 ? '#d97706' : '#0f172a', sub: pick.expiry },
       ]} />
 
+      <LevelsStrip
+        entry={fmt(pick.entry||0)}
+        sl={fmt(pick.sl||0)}
+        target={fmt(pick.tgt||0)}
+        entrySub="LTP"
+        slSub={`${slMove > 0 ? '+' : ''}${slMove.toFixed(1)}%`}
+        tgtSub={`${tgtMove > 0 ? '+' : ''}${tgtMove.toFixed(1)}% · R:R ${(pick.rr||0).toFixed?pick.rr.toFixed(1):pick.rr}`}
+      />
+      {pick.slTgtMethod && <div style={{fontSize:10,color:'#94a3b8',marginTop:-4,marginBottom:9}}>📐 {pick.slTgtMethod}</div>}
+
+      <CompactBody>
       {/* Capital required */}
       <div style={{background:'#f8fafc',border:'1px solid #e2e8f0',borderRadius:9,padding:'8px 10px',marginBottom:9,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
         <div>
@@ -144,15 +168,6 @@ function OptionCard({ pick, cfg: cardCfg }) {
         </div>
       </div>
 
-      <LevelsStrip
-        entry={fmt(pick.entry||0)}
-        sl={fmt(pick.sl||0)}
-        target={fmt(pick.tgt||0)}
-        entrySub="LTP"
-        slSub={`${slMove > 0 ? '+' : ''}${slMove.toFixed(1)}%`}
-        tgtSub={`${tgtMove > 0 ? '+' : ''}${tgtMove.toFixed(1)}% · R:R ${(pick.rr||0).toFixed?pick.rr.toFixed(1):pick.rr}`}
-      />
-      {pick.slTgtMethod && <div style={{fontSize:10,color:'#94a3b8',marginTop:-4,marginBottom:9}}>📐 {pick.slTgtMethod}</div>}
 
       <SignalTags tags={tags} />
 
@@ -225,6 +240,7 @@ function OptionCard({ pick, cfg: cardCfg }) {
       <FooterNote>
         {pick.type==='CE'?'📈 Call':'📉 Put'} on {pick.und} · Strike {pick.strike}. Capital ₹{fmt(pick.amtRequired||0,0)} for {pick.lot} qty. Max profit ₹{fmt(pick.maxProfit||0,0)} if target hit.
       </FooterNote>
+      </CompactBody>
     </AccentCard>
   );
 }
@@ -242,8 +258,9 @@ export default function OptionsPane() {
   const accessToken = resolveAccessToken(token);
   // Scan state lives in optionsStore (not component state) so the scan keeps
   // running and keeps its results when the user opens another page.
-  const { loading, error, groups, vix, progress, updTime, scanId: optionsScanId, marketCtxMap } = useScanStore(optionsStore);
+  const { loading, error, groups, vix, progress, updTime, scanId: optionsScanId, marketCtxMap, lastScanAt, startedAt, hits } = useScanStore(optionsStore);
   const [filter, setFilter]     = useState('all');
+  const [sortBy, setSortBy]     = useState('default');
   const setVix = (v) => optionsStore.set({ vix: v });
   const setUpdTime = (v) => optionsStore.set({ updTime: v });
   const setProgress = (v) => optionsStore.set({ progress: v });
@@ -262,6 +279,7 @@ export default function OptionsPane() {
     if (loading) return []; // don't re-subscribe on every streamed group; subscribe once the scan ends
     const keys = [];
     for (const g of groups) {
+      for (const p of g.picks || []) if (p.instrKey) keys.push(p.instrKey);
       for (const row of g.chain || []) {
         const callKey = getOptionKey(row.call_options);
         const putKey = getOptionKey(row.put_options);
@@ -275,10 +293,17 @@ export default function OptionsPane() {
     accessToken, optionLiveKeys, optionLiveKeys.length > 0, { pollFallback: false, mode: 'full' }
   );
   const liveGroups = useMemo(() => groups.map((g) => {
-    if (!g.chain?.length || Object.keys(liveOptionPrices).length === 0) return g;
+    const picks = g.picks.map((p) => (hits[pickId(p)] ? { ...p, _hit: hits[pickId(p)] } : p));
+    if (!g.chain?.length || Object.keys(liveOptionPrices).length === 0) return { ...g, picks };
     const chain = withLiveOI(g.chain, liveOptionPrices);
-    return { ...g, chain, ...calcStructure(chain) };
-  }), [groups, liveOptionPrices]);
+    return { ...g, picks, chain, ...calcStructure(chain) };
+  }), [groups, liveOptionPrices, hits]);
+
+  // Watch live premiums: flag a signal once it reaches its stop-loss or target.
+  const levelItems = useMemo(() => groups.flatMap((g) => g.picks.map((p) => ({
+    id: pickId(p), price: liveOptionPrices[p.instrKey]?.ltp, ref: p.entry, sl: p.sl, target: p.tgt,
+  }))).filter((it) => it.price > 0), [groups, liveOptionPrices]);
+  useLevelHits(optionsStore, levelItems, !loading);
 
   useEffect(() => { if (accessToken && marketStatus.open) loadOptions(false); }, [accessToken, marketStatus.open]); // eslint-disable-line
   useEffect(() => {
@@ -302,23 +327,44 @@ export default function OptionsPane() {
     if (!force && isFresh(optionsStore.get().lastScanAt)) return; // auto-open: reuse recent results
     optionsStore.running = true;
     setScanning(true); setStatusDot('scan'); setStatusTxt('Scanning options...');
-    optionsStore.set({ loading: true, error: '', groups: [], updTime: '' });
+    const prevSeen = optionsStore.get().seenKeys; // picks of the previous scan → NEW badge
+    optionsStore.set({ loading: true, error: '', groups: [], updTime: '', hits: {}, startedAt: Date.now() });
     try {
       const ctx = { accessToken, cfg, stocks, fiiData, adaptWeights, mlModels, confCalibration, gh, onTokenExpired, lg, vixHistorySeries };
       const caches = { prevAvgIVCache, prevPCRCache };
       const callbacks = {
         setProgress, setMarketCtxMap, setVix,
         // Show each index / stock as soon as it is analysed.
-        onGroup: (g) => optionsStore.set((st) => ({ groups: [...st.groups, g] })),
+        onGroup: (g) => optionsStore.set((st) => ({ groups: [...st.groups, { ...g, picks: markNew(g.picks, prevSeen, pickId) }] })),
       };
       const { groups: nextGroups, scanId, withTrend } = await runOptionsScan(ctx, caches, callbacks);
-      optionsStore.set({ scanId, groups: nextGroups, updTime: 'Updated: ' + getIST(), lastScanAt: Date.now() });
+      const markedGroups = nextGroups.map((g) => ({ ...g, picks: markNew(g.picks, prevSeen, pickId) }));
+      optionsStore.set({
+        scanId, groups: markedGroups, updTime: 'Updated: ' + getIST(), lastScanAt: Date.now(),
+        seenKeys: new Set(markedGroups.flatMap((g) => g.picks.map(pickId))),
+      });
+      // Notify only for signals that were not in the previous scan.
+      const fresh = markedGroups.flatMap((g) => g.picks).filter((p) => p._isNew && p.action !== 'WATCH').sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+      if (fresh.length) {
+        const top = fresh.slice(0, 3).map((p) => `${p.und} ${p.strike} ${p.type} ${p.action} (${p.confidence}%)`).join(' · ');
+        sendNotification(`🆕 ${fresh.length} new F&O signal${fresh.length > 1 ? 's' : ''}`, top, 'opt_new_' + scanId);
+      }
       updateBadge('options', withTrend > 0 ? withTrend + ' signals' : '—');
       setStatusDot('live'); setStatusTxt('Live');
     } catch (e) {
       optionsStore.set({ error: e.message }); setStatusDot('err'); setStatusTxt('Error'); lg('Options error: ' + e.message, 'e');
     } finally { optionsStore.set({ loading: false }); setScanning(false); optionsStore.running = false; }
   }
+
+  // Per-index / per-stock ticks inside the progress card.
+  const stepNo = +(progress.match(/Step\s+(\d+)/i)?.[1] || 0);
+  const doneCounts = new Map(groups.map((g) => [g.name, g.picks.length]));
+  const stockDone = groups.filter((g) => g.type === 'stock');
+  const scanItems = [
+    ...INDEX_NAMES.map((n) => ({ label: n, count: doneCounts.get(n), state: doneCounts.has(n) || stepNo >= 3 ? 'done' : 'todo' })),
+    ...stockDone.slice(-10).map((g) => ({ label: g.name, count: g.picks.length, state: 'done' })),
+    ...(stockDone.length > 10 ? [{ label: `+${stockDone.length - 10} more`, count: null, state: 'todo' }] : []),
+  ];
 
   const { txt: vixTxt } = interpVIX(vix);
   // Tab scoping (index/action/trend) — shared by the strict pass below AND
@@ -341,9 +387,10 @@ export default function OptionsPane() {
     return true; // 'all'
   }
 
+  const sortPicks = (arr) => (sortBy === 'default' ? arr : [...arr].sort(SORT_FN[sortBy]));
   const filtered = useMemo(() => liveGroups.map(g => ({
     ...g,
-    picks: g.picks.filter(p => {
+    picks: sortPicks(g.picks.filter(p => {
       // Always re-apply capital + confidence from current cfg (reactive to settings changes).
       // Must match the SAME effective threshold used at scan/log time (scoreAndFilterPicks in
       // optionScan.js), i.e. the ML model threshold takes precedence over cfg when set — otherwise
@@ -360,8 +407,8 @@ export default function OptionsPane() {
       if (Number.isFinite(effCapLimit) && p.amtRequired > effCapLimit) return false;
       if (p.confidence < effMinConf) return false;
       return matchesTab(p, g);
-    }),
-  })).filter(g => g.picks.length > 0), [liveGroups, filter, cfg.maxOptCapital, cfg.minOptConf, mlModels]);
+    })),
+  })).filter(g => g.picks.length > 0), [liveGroups, filter, sortBy, cfg.maxOptCapital, cfg.minOptConf, mlModels]);
 
   // Safety net: if the confidence/capital gate empties every group for the
   // CURRENT tab (e.g. a learned threshold overshoots on a small/noisy
@@ -388,19 +435,20 @@ export default function OptionsPane() {
       {!marketStatus.open && <MarketClosedBanner msg={marketStatus.msg || '🔔 NSE Market Closed'} />}
       {error && <ErrorBanner title="⚠ Options Error" message={error} onRetry={() => loadOptions(true)} />}
       {loading && (
-        <ScanProgress title="Scanning F&O options" message={progress} accent="#f59e0b" accentDark="#b45309"
+        <ScanProgress title="Scanning F&O options" startedAt={startedAt} items={scanItems} message={progress} accent="#f59e0b" accentDark="#b45309"
           steps={{ 3: ['Market', 'Indices', 'Signals'], 4: ['Market', 'Indices', 'F&O stocks', 'Signals'] }}
           weights={{ 3: [0.15, 0.55, 0.30], 4: [0.10, 0.30, 0.50, 0.10] }}
           subRules={[
             { re: /expiry \d+\/\d+/i, ignore: true },               // step 2: expiry counter is not index progress
             { re: /Ranking F&O universe/i, from: 0, to: 0.12 },      // step 3, first slice: ranking batches
-            { re: /options \(\d+\/\d+\)/i, from: 0.12, to: 1 },     // step 3, rest: scanning each stock
+            { re: /options (?:done )?\(\d+\/\d+\)/i, from: 0.12, to: 1 },     // step 3, rest: scanning each stock
           ]}
           hint="5-min intraday · EMA 9/21 · Composite Score · PCR trend · IV trend · Max Pain · OI Walls · Smart SL/Target" />
       )}
       {(!loading || groups.length > 0) && (
         <div>
           {updTime && <LastUpdated time={updTime} />}
+          {!loading && <StaleBadge ts={lastScanAt} marketOpen={marketStatus.open} />}
 
           <div className="stats-g" style={{ display:'none' }}>
             {groups.map(g => (
@@ -433,6 +481,8 @@ export default function OptionsPane() {
               }}>{f.label}</button>
             ))}
           </div>
+
+          <SortBar value={sortBy} onChange={setSortBy} options={OPT_SORTS} />
 
           {displayGroups.length === 0
             ? <EmptyState>{marketStatus.open ? '🔄 No signals meet confidence ≥' + cfg.minOptConf + '% · Try lowering in ⚙ Settings' : '📅 NSE Market Closed · Mon–Fri 9:15–15:30 IST'}</EmptyState>
