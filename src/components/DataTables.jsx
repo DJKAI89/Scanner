@@ -55,7 +55,7 @@ export function PicksTable({ picks, onSelect, selectedKey }) {
             return (
               <tr key={`${k}-${i}`} className={'dt-row' + (selectedKey === k ? ' sel' : '')}
                   tabIndex={0} onClick={() => onSelect(p)} onKeyDown={onKey(() => onSelect(p))}>
-                <td><b>{p.s}</b><div className="dt-sub">{p.sec || p.sector || ''}</div></td>
+                <td><b>{p.s}</b>{p._isNew && <span className="dt-pill bl" style={{ marginLeft: 6 }}>NEW</span>}{p._hit && <span className={'dt-pill ' + (p._hit.status === 'TARGET' ? 'up' : 'dn')} style={{ marginLeft: 6 }}>{p._hit.status === 'TARGET' ? 'TARGET' : 'SL'}</span>}<div className="dt-sub">{p.sec || p.sector || ''}</div></td>
                 <td className="r">{num(p.ltp)}</td>
                 <td className={'r b ' + signCls(chg)}>{chg != null ? (chg > 0 ? '+' : '') + (+chg).toFixed(2) + '%' : '—'}</td>
                 <td><ConfBar v={p.conf} /></td>
@@ -102,7 +102,7 @@ export function OptionsTable({ picks, renderCard, keyOf }) {
               return (
                 <React.Fragment key={k}>
                   <tr className={'dt-row' + (isOpen ? ' sel' : '')} tabIndex={0} onClick={toggle} onKeyDown={onKey(toggle)}>
-                    <td><b>{p.und} {p.strike}</b><div className="dt-sub">Exp {p.expiry || '—'}{p.lot ? ' · Lot ' + p.lot : ''}</div></td>
+                    <td><b>{p.und} {p.strike}</b>{p._isNew && <span className="dt-pill bl" style={{ marginLeft: 6 }}>NEW</span>}{p._hit && <span className={'dt-pill ' + (p._hit.status === 'TARGET' ? 'up' : 'dn')} style={{ marginLeft: 6 }}>{p._hit.status === 'TARGET' ? 'TARGET' : 'SL'}</span>}<div className="dt-sub">Exp {p.expiry || '—'}{p.lot ? ' · Lot ' + p.lot : ''}</div></td>
                     <td><span className={'dt-pill ' + (p.type === 'PE' ? 'dn' : 'up')}>{p.type}</span></td>
                     <td className="m">{p.trendAligned ? 'With trend' : 'Counter'}</td>
                     <td className="r b">{p.confidence != null ? p.confidence + '%' : '—'}</td>

@@ -34,13 +34,13 @@ function fmtClock(s) {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export default function ScanProgress({ title = 'Scanning', message = '', accent = '#2563eb', accentDark, steps, weights, phases, subRules, hint }) {
-  const [sec, setSec] = useState(0);
+export default function ScanProgress({ title = 'Scanning', message = '', accent = '#2563eb', accentDark, steps, weights, phases, subRules, hint, startedAt, items }) {
+  const [sec, setSec] = useState(() => (startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0));
   const maxPct = useRef(0);
   const dark = accentDark || accent;
 
   useEffect(() => {
-    const t0 = Date.now();
+    const t0 = startedAt || Date.now(); // startedAt keeps the clock right after a page switch
     const id = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
@@ -128,6 +128,16 @@ export default function ScanProgress({ title = 'Scanning', message = '', accent 
         </div>
       )}
 
+      {items && items.length > 0 && (
+        <div className="sp-items">
+          {items.map((it) => (
+            <span key={it.label} className={'sp-item ' + it.state}>
+              {it.state === 'done' ? '✓' : '·'} {it.label}{it.state === 'done' ? ` ${it.count ?? 0}` : ''}
+            </span>
+          ))}
+        </div>
+      )}
+
       {chips.length > 0 && (
         <div className="sp-chips">
           {chips.map((c) => <span key={c}>{c}</span>)}
@@ -167,6 +177,9 @@ const CSS = `
 .sp-link.lit{background:var(--sp)}
 .sp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
 .sp-chips span{font-size:9px;font-weight:700;color:#64748b;background:#f4f6fa;border:1px solid #e9eef5;border-radius:20px;padding:2px 8px}
+.sp-items{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
+.sp-item{font-size:10px;font-weight:800;border-radius:20px;padding:3px 9px;border:1px solid #e2e8f0;color:#94a3b8;background:#fff}
+.sp-item.done{color:#15803d;background:#f0fdf4;border-color:#bbf7d0}
 .sp-wait{font-size:20px;letter-spacing:2px;opacity:.55}
 .sp-bar.ind .sp-fill{width:38%;animation:sp-slide 1.25s ease-in-out infinite}
 @keyframes sp-slide{0%{transform:translateX(-105%)}100%{transform:translateX(290%)}}

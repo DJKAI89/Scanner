@@ -8,6 +8,7 @@ import {
   contextTags, KpiStrip, riskFlags,
 } from './cardKit';
 import { ConfidenceBreakdown } from './ConfidenceBreakdown';
+import { StatusBadges, CompactBody } from './scanKit.jsx';
 
 function dirOf(rec) {
   if (!rec) return 'neutral';
@@ -77,6 +78,7 @@ export default function StockCard({ pick: p, rank, cfg = {}, onPopup }) {
 
   return (
     <AccentCard dir={dir}>
+      <StatusBadges pick={p} />
       {p._fallback && (
         <Banner tone="amber" icon="⚠" title="Below filter threshold" detail="Showing as fallback — lower ⚙ Settings thresholds for normal picks" />
       )}
@@ -121,6 +123,7 @@ export default function StockCard({ pick: p, rank, cfg = {}, onPopup }) {
         status={et ? <StatusTag triggered={triggered} /> : null}
       />
 
+      <CompactBody>
       {p.pot && (
         <TargetTiers cons={fmt(p.pot.cons,0)} mod={fmt(p.pot.mod,0)} agg={fmt(p.pot.agg,0)} />
       )}
@@ -168,6 +171,7 @@ export default function StockCard({ pick: p, rank, cfg = {}, onPopup }) {
         {p.reversal?.type!=='NONE' ? ` · ${p.reversal?.type==='BULLISH_REVERSAL'?'🔄 Reversal UP':'🔄 Reversal DOWN'}` : ''}
         {et?.alreadyTriggered ? ' · ✅ Trigger hit' : ` · ⏳ Wait for trigger at ₹${fmt(et?.trigger||ltp)}`}
       </FooterNote>
+      </CompactBody>
     </AccentCard>
   );
 }
