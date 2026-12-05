@@ -372,11 +372,10 @@ export async function ghUpdateIndex(gh, date, stats) {
   try {
     const { dates, dailyStats, sha } = await ghReadIndex(gh);
     const newDates   = dates.includes(date) ? dates : [...dates, date].sort();
-    const pruned     = newDates.slice(-90);
+    // No age cap: the AI trainer learns from every logged day, so the index keeps every date.
     const newStats   = { ...dailyStats, [date]: stats };
-    for (const d of Object.keys(newStats)) { if (!pruned.includes(d)) delete newStats[d]; }
     const r = await _ghPut(gh, getLogIndexPath(), {
-      dates: pruned, dailyStats: newStats,
+      dates: newDates, dailyStats: newStats,
       lastUpdated: new Date().toISOString(), upstoxId: _uid(),
     }, sha, `SCANNER index · ${_uid()}`);
     if (r && !r.ok) console.warn(`[SCANNER] ghUpdateIndex: HTTP ${r.status}`);
@@ -384,7 +383,19 @@ export async function ghUpdateIndex(gh, date, stats) {
 }
 
 export async function ghReadMultipleDays(gh, maxDays = 30) {
-  const { dates } = await ghReadIndex(gh);
+  const { dates: indexed } = await ghReadIndex(gh);
+  let dates = indexed;
+  // Older indexes were trimmed to 90 days. For deep reads also list the day files in the folder,
+  // so days that dropped out of the index are still found.
+  if (maxDays > 90) {
+    try {
+      const folder = await _ghFetch(gh, getLogFolder());
+      if (Array.isArray(folder)) {
+        const listed = folder.map((i) => i.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).map((n) => n.slice(0, 10));
+        dates = [...new Set([...indexed, ...listed])].sort();
+      }
+    } catch (_) { /* fall back to the index */ }
+  }
   if (!dates.length) return [];
   const toFetch = dates.slice(-maxDays);
   const all = [];
