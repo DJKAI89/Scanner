@@ -29,7 +29,7 @@ Optional repository variables (Settings → Secrets and variables → Actions �
 - `AI_STOCK_COST_PCT`, `AI_OPTION_FLAT_COST_PCT`, `AI_OPTION_ORDER_FEE_RS`, `AI_OPTION_STAT_PCT` — your real cost assumptions. They decide what counts as a win. Defaults: stock 0.28%, option flat 0.45%, ₹20 per order, 0.12% statutory.
 - `AI_DEDUPE_BY_STRIKE=1` — keep different strikes of the same idea as separate training rows.
 - `AI_INCLUDE_SHADOW=0` — leave rejected-but-tracked picks out of training.
-- `AI_LOOKBACK_DAYS` — default `all`.
+- `AI_LOOKBACK_DAYS` — the retrain workflow always sets this to `all` (every logged day, real and shadow), so a repository variable of this name has no effect. Run `node scripts/train-ai-model.mjs` locally with a number to test a shorter window.
 
 ## Reading the training log
 
