@@ -208,13 +208,20 @@ function decodeContent(content) {
 //   (anything else)       include every resolved shadow row (default)
 async function readUserSignals(userId) {
   const indexFile = await ghFetch(`signal-logs/${userId}/index.json`);
-  if (!indexFile) return { real: [], shadow: [] };
-  const index = decodeContent(indexFile.content);
-  if (!index) {
-    console.log(`⏭️ Skip ${userId}: index.json is empty/unreadable`);
+  const index = indexFile ? decodeContent(indexFile.content) : null;
+  // Day files are found from BOTH the index and the folder listing. The app used to trim the index
+  // to the last 90 days, so the folder is the source of truth for older days.
+  const dayFolder = await ghFetch(`signal-logs/${userId}`);
+  const listed = Array.isArray(dayFolder)
+    ? dayFolder.map((i) => i.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).map((n) => n.slice(0, 10))
+    : [];
+  const allDates = Array.from(new Set([...(index?.dates || []), ...listed])).sort();
+  if (!allDates.length) {
+    console.log(`⏭️ Skip ${userId}: no signal day files found (index ${index ? 'empty' : 'missing'}, folder empty)`);
     return { real: [], shadow: [] };
   }
-  const dates = (index.dates || []).slice(-LOOKBACK_DAYS);
+  const dates = allDates.slice(-LOOKBACK_DAYS);
+  console.log(`  Signal days: ${dates.length} (index ${(index?.dates || []).length}, folder ${listed.length}) · ${dates[0]} → ${dates[dates.length - 1]}`);
   const real = [];
   for (const date of dates) {
     const day = await ghFetch(`signal-logs/${userId}/${date}.json`);
@@ -228,11 +235,17 @@ async function readUserSignals(userId) {
     const folder = await ghFetch(`signal-logs/${userId}/shadow`);
     if (Array.isArray(folder)) {
       const names = folder.map((i) => i.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().slice(-LOOKBACK_DAYS);
+      let stillOpen = 0;
       for (const n of names) {
         const f = await ghFetch(`signal-logs/${userId}/shadow/${n}`);
         const p = f && decodeContent(f.content);
-        shadow.push(...(p?.signals || []).filter((x) => x.status === 'TARGET_HIT' || x.status === 'SL_HIT').map((x) => ({ ...x, shadow: true })));
+        const rows = p?.signals || [];
+        stillOpen += rows.filter((x) => x.status !== 'TARGET_HIT' && x.status !== 'SL_HIT').length;
+        shadow.push(...rows.filter((x) => x.status === 'TARGET_HIT' || x.status === 'SL_HIT').map((x) => ({ ...x, shadow: true })));
       }
+      console.log(`  Shadow log: ${names.length} day file(s) · ${shadow.length} resolved rows used · ${stillOpen} not resolved yet (skipped until they hit target/stop)`);
+    } else {
+      console.log('  Shadow log: no shadow folder found');
     }
   }
   return { real, shadow };
