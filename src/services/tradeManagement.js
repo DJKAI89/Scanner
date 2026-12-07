@@ -43,6 +43,29 @@ function daysBetween(dateA, dateB) {
   return Math.round((b - a) / 86400000);
 }
 
+// ── Trading-day counting (stock time stop) ─────────────────────
+// Saturdays, Sundays and NSE market holidays are not counted. The holiday list is set once
+// by the caller (server monitor / app) from Upstox's holiday calendar; until it is set only
+// weekends are skipped.
+let _holidays = new Set();
+export function setMarketHolidays(list) {
+  _holidays = new Set((Array.isArray(list) ? list : []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)));
+}
+function isTradingDay(ymd) {
+  const dow = new Date(ymd + 'T00:00:00Z').getUTCDay();
+  return dow !== 0 && dow !== 6 && !_holidays.has(ymd);
+}
+/** Trading days after dateA up to and including dateB (YYYY-MM-DD, IST dates). */
+export function tradingDaysBetween(dateA, dateB) {
+  const a = Date.parse(dateA + 'T00:00:00Z'), b = Date.parse(dateB + 'T00:00:00Z');
+  if (!(b > a)) return 0;
+  let n = 0;
+  for (let t = a + 86400000; t <= b; t += 86400000) {
+    if (isTradingDay(new Date(t).toISOString().slice(0, 10))) n++;
+  }
+  return n;
+}
+
 // ── Price-path logging (for model training) ─────────────────
 // mfePct / maePct = best / worst unrealised P&L % reached while the trade was open.
 // Persisted on every monitor poll (the monitor already rewrites open signals), and
@@ -126,8 +149,10 @@ export function evaluateSignalExit(sig, ltp, istDate, istTime, cfgIn = {}) {
     return finalizeClose(sig, ltp, istDate, istTime, 'TIME_STOP');
   }
 
-  // 2) Generic time-stop — signal's own holdDays budget exceeded
-  if (sig.holdDays && daysBetween(sig.date, istDate) > sig.holdDays) {
+  // 2) Generic time-stop — signal's own holdDays budget exceeded.
+  //    Stocks count TRADING days only (weekends and market holidays are skipped); options keep calendar days.
+  const heldDays = sig.type === 'OPTION' ? daysBetween(sig.date, istDate) : tradingDaysBetween(sig.date, istDate);
+  if (sig.holdDays && heldDays > sig.holdDays) {
     return finalizeClose(sig, ltp, istDate, istTime, 'TIME_STOP');
   }
 

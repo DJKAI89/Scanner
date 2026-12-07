@@ -322,6 +322,25 @@ export async function fetchUserProfile(token, onTokenExpired) {
 }
 
 // ── Market status ──
+/** NSE market holidays (YYYY-MM-DD) from Upstox — used so the stock time stop skips them. */
+export async function fetchMarketHolidays(token) {
+  const url = 'https://api.upstox.com/v2/market/holidays';
+  const hdrs = { Authorization: 'Bearer ' + resolveAccessToken(token), Accept: 'application/json' };
+  for (const fetchUrl of [url, 'https://corsproxy.io/?' + encodeURIComponent(url)]) {
+    try {
+      const res = await fetch(fetchUrl, { headers: hdrs });
+      if (!res.ok) continue;
+      let d = JSON.parse(await res.text());
+      if (d.contents) d = JSON.parse(d.contents);
+      if (!Array.isArray(d?.data)) continue;
+      return d.data
+        .filter((h) => !h.closed_exchanges?.length || h.closed_exchanges.includes('NSE') || (h.open_exchanges || []).every((e) => e.exchange !== 'NSE'))
+        .map((h) => h.date);
+    } catch (_) { /* try next */ }
+  }
+  return null;
+}
+
 export async function fetchMarketStatus(token) {
   try {
     const url = 'https://api.upstox.com/v2/market/status/NSE';
