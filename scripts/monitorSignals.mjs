@@ -8,7 +8,7 @@
 // If GH_USER_ID is unset, auto-discovers every user folder under
 // signal-logs/ (same pattern as scripts/train-ai-model.mjs) — no per-user
 // secret needed.
-import { evaluateSignalExit } from '../src/services/tradeManagement.js';
+import { evaluateSignalExit, setMarketHolidays } from '../src/services/tradeManagement.js';
 import { isBullSignal } from '../src/services/github.js';
 import { snapshotChains } from './snapshotChains.mjs';
 
@@ -329,6 +329,7 @@ async function main() {
   }
   const today0 = todayIST();
   const holidays = await fetchNseHolidays();
+  setMarketHolidays(holidays); // stock time stops count trading days only
   if (holidays.includes(today0)) { console.log('NSE holiday — skipping'); return; }
 
   const uids = await listUserFolders();
