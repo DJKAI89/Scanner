@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { DEF, CFG_VERSION } from '../constants/config';
 import { localIsOpen, getMarketStatusLocal, getIST, getISTDate, istDaysAgo } from '../utils/marketTime';
-import { fetchMarketStatus, fetchUserProfile, normalizeAccessToken, fetchFIIDIIData, fetchCandles } from '../services/api';
+import { fetchMarketStatus, fetchMarketHolidays, fetchUserProfile, normalizeAccessToken, fetchFIIDIIData, fetchCandles } from '../services/api';
+import { setMarketHolidays } from '../services/tradeManagement';
 
 // One-time migration: rename legacy 'friday_*' localStorage keys to 'scanner_*'
 // so existing users' token/settings/ML models survive the FRIDAY→Scanner rename.
@@ -204,6 +205,12 @@ export function AppProvider({ children }) {
       const result = await fetchMarketStatus(token);
       if (result) setMarketStatus({ open: result.open, msg: result.open ? '' : '🔔 NSE Market Closed' });
     } catch (e) { setMarketStatus(getMarketStatusLocal()); }
+  }, [token]);
+
+  // NSE holiday calendar → stock time stops count trading days only (weekends are always skipped).
+  useEffect(() => {
+    if (!token) return;
+    fetchMarketHolidays(token).then((list) => { if (list) setMarketHolidays(list); }).catch(() => {});
   }, [token]);
 
   // ── loadStocks — from GitHub /stocks/stocks.json ──
