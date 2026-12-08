@@ -1136,7 +1136,8 @@ export function scanChainAnalysis(chain, atm, spot, niftyBullish, vix, maxPain, 
   // Same zone/direction-flip inputs the Options signal page (buildOptionPicks)
   // uses, so confidence here matches it exactly rather than being a subset.
   const pdh = marketCtx?.pdh || null, pdl = marketCtx?.pdl || null;
-  let priceZone = 'mid';
+  // 'unknown' (no adjustment) when yesterday's high/low is missing — not the same as being mid-range.
+  let priceZone = (pdh && pdl) ? 'mid' : 'unknown';
   if (pdh && pdl && spot) {
     const pdhDist = (spot - pdh) / pdh * 100;
     const pdlDist = (pdl - spot) / pdl * 100;
@@ -1662,7 +1663,7 @@ export function scanChain(chain, atm, spot, name, expiry, lotSize, niftyBullish,
 
   // PDH/PDL zone
   const pdh = marketCtx?.pdh || null, pdl = marketCtx?.pdl || null;
-  let priceZone = 'mid';
+  let priceZone = (pdh && pdl) ? 'mid' : 'unknown'; // unknown PDH/PDL → no zone penalty
   if (pdh && pdl && spot > 0) {
     const pdhDist = (spot - pdh) / pdh * 100;
     const pdlDist = (pdl - spot) / pdl * 100;
@@ -1777,11 +1778,23 @@ export function scanChain(chain, atm, spot, name, expiry, lotSize, niftyBullish,
       // non-NIFTY underlying (SENSEX/BANKNIFTY/FINNIFTY/stocks) had its BUY/SELL
       // decision driven by NIFTY's move instead of its own — a major source of
       // wrong-direction entries whenever the two diverged.
-      const aligned = (isCE && compositeScore > 0) || (!isCE && compositeScore < 0);
+      // One definition of direction for both the WITH-TREND tag and the action:
+      //   with trend  = trendAligned (clear direction, |score| >= 1.5, this option points the same way)
+      //   counter     = clear direction the other way
+      //   otherwise (neutral / weak direction) = WATCH only — never BUY or SELL without a direction.
+      const counterTrend = !effectiveNeutral && !trendAligned;
+      // No higher-timeframe data → trade is unconfirmed, so shave confidence slightly (before the action decision).
+      if (!marketCtx?.mtf) confidence = Math.max(1, confidence - 5);
+      const minConfBuy = cfg?.minOptConf ?? 65;
       let action = 'WATCH';
-      if (!aligned && !isNeutral) { if (absD >= delta_thresh && oiChg <= -oi_thresh) action = 'SELL'; }
-      else                        { if (absD >= delta_thresh) action = 'BUY'; }
-      if (iv >= iv_thresh && oiChg <= -oi_thresh) action = 'SELL';
+      if (trendAligned) {
+        // BUY when delta is strong, OR when the overall setup is strong (confidence at/above your minimum)
+        // on a reasonably-priced contract (|delta| >= 0.25). Confidence and the label no longer disagree.
+        if (absD >= delta_thresh || (confidence >= minConfBuy && absD >= 0.25)) action = 'BUY';
+      } else if (counterTrend) {
+        // SELL = against a clear trend AND OI unwinding AND meaningful delta. IV alone no longer triggers SELL.
+        if (absD >= delta_thresh && oiChg <= -oi_thresh) action = 'SELL';
+      }
 
       // Multi-timeframe gate (marketCtx.mtf is set by the scanner from weekly/daily/60-min/15-min
       // history of the UNDERLYING). View of the trade on the underlying: BUY CE / SELL PE = bullish,
