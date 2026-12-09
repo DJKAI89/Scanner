@@ -8,7 +8,7 @@
 // If GH_USER_ID is unset, auto-discovers every user folder under
 // signal-logs/ (same pattern as scripts/train-ai-model.mjs) — no per-user
 // secret needed.
-import { evaluateSignalExit, setMarketHolidays } from '../src/services/tradeManagement.js';
+import { evaluateSignalExit, setMarketHolidays, tradingDaysBetween } from '../src/services/tradeManagement.js';
 import { isBullSignal } from '../src/services/github.js';
 import { snapshotChains } from './snapshotChains.mjs';
 
@@ -158,7 +158,7 @@ const candleCache = new Map();
 let candleCalls = 0;
 
 async function fetchCandles5m(key, fromDate, toDate) {
-  const ck = `${key}|${fromDate}`;
+  const ck = `${key}|${fromDate}|${toDate}`;
   if (candleCache.has(ck)) return candleCache.get(ck);
   if (candleCalls >= MAX_CANDLE_KEYS_PER_RUN) return [];
   candleCalls++;
@@ -166,7 +166,8 @@ async function fetchCandles5m(key, fromDate, toDate) {
   const urls = fromDate === toDate
     ? [`https://api.upstox.com/v3/historical-candle/intraday/${enc}/minutes/5`]
     : [`https://api.upstox.com/v3/historical-candle/${enc}/minutes/5/${toDate}/${fromDate}`,
-       `https://api.upstox.com/v3/historical-candle/intraday/${enc}/minutes/5`];
+       // today's session only matters when the window reaches today; a past window must not pick up today's candles
+       ...(toDate >= istDate(Date.now()) ? [`https://api.upstox.com/v3/historical-candle/intraday/${enc}/minutes/5`] : [])];
   let rows = [];
   for (const url of urls) {
     try {
@@ -222,19 +223,39 @@ function replayCandles(sig, candles) {
 async function resolveSignals(signals, today, now, quotes, { notify, tag, uid }) {
   let changed = false;
   const fromDateFor = (s) => (s.date < today ? s.date : today);
+  const calDays = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  // An old signal is judged on the candles of ITS OWN window (entry day .. hold budget + a week), never on
+  // today's price. Otherwise a months-old signal would be labelled win/loss by where the stock is now.
+  const toDateFor = (s) => {
+    const cap = new Date(Date.parse(s.date + 'T00:00:00Z') + ((s.holdDays || 3) + 7) * 86400000).toISOString().slice(0, 10);
+    return cap < today ? cap : today;
+  };
+  const isStale = (s) => {
+    const age = s.type === 'OPTION' ? calDays(s.date, today) : tradingDaysBetween(s.date, today);
+    return age > (s.holdDays || 3) + 2;
+  };
   const out = [];
   for (const s of signals) {
     if (s.status !== 'OPEN') { out.push(s); continue; }
     const key = s.instrKey || s.key;
     let state = s;
     let result = null;
+    const stale = isStale(s);
+    // Candle budget used up this run: leave an old signal open so a later run can resolve it properly.
+    if (stale && key && !(s.type === 'OPTION' && s.expiry && today > s.expiry) && candleCalls >= MAX_CANDLE_KEYS_PER_RUN && !candleCache.has(`${key}|${fromDateFor(s)}|${toDateFor(s)}`)) { out.push(s); continue; }
     if (key && !(s.type === 'OPTION' && s.expiry && today > s.expiry)) {
-      const candles = await fetchCandles5m(key, fromDateFor(s), today);
+      const candles = await fetchCandles5m(key, fromDateFor(s), toDateFor(s));
       if (candles.length) {
         const rp = replayCandles(s, candles);
         state = rp.state;
         if (rp.closed) result = state;
       }
+    }
+    if (!result && stale && !(s.type === 'OPTION' && s.expiry && today > s.expiry)) {
+      // Past its hold budget and its own candles did not decide it → no honest outcome. Mark EXPIRED
+      // (the trainer excludes EXPIRED) instead of using today's price.
+      state = { ...state, status: 'EXPIRED', exitReason: 'STALE_NO_DATA', exitPrice: null, exitDate: today, exitTime: now, pnlPct: null, remainingPct: 0, livePrice: null, livePnlPct: null };
+      result = state;
     }
     if (!result) {
       const ltp = quotes[key]?.last_price ?? null;
@@ -300,7 +321,7 @@ async function processUser(uid, today, now) {
 async function processShadow(uid, today, now) {
   const folder = await ghGet(`signal-logs/${uid}/shadow`);
   if (!Array.isArray(folder)) return;
-  const names = folder.map((i) => i.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().slice(-6);
+  const names = folder.map((i) => i.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().reverse(); // ALL shadow days, newest first — older days used to be skipped and stayed open forever
   for (const name of names) {
     const path = `signal-logs/${uid}/shadow/${name}`;
     const file = await ghGet(path);
