@@ -50,6 +50,8 @@ test('decidePromotion keeps the live model when nothing new or when the candidat
   assert.equal(ml.decidePromotion(fam(30, 10, 0.02), fam(100, 50, 0.02)).promote, false);           // lost data
   assert.equal(ml.decidePromotion(fam(120, 60, -0.03), fam(100, 50, 0.04)).promote, false);         // regressed
   assert.equal(ml.decidePromotion(fam(120, 60, 0.03), fam(100, 50, 0.02)).promote, true);           // fine
+  assert.equal(ml.decidePromotion(fam(110, 55, 0.02), fam(100, 50, 0.09)).promote, false);          // edge fell 0.07 on similar data
+  assert.equal(ml.decidePromotion(fam(200, 90, 0.02), fam(100, 50, 0.09)).promote, true);           // far more data: not comparable
   assert.equal(ml.decidePromotion(fam(100, 50, -0.2), fam(100, 50, 0.04), { force: true }).promote, true);
 });
 
