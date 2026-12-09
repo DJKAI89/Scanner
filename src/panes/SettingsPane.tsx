@@ -3,6 +3,8 @@ import { useApp } from '../context/AppContext';
 import { DEF } from '../constants/config';
 import { sanitiseGH, testGitHubConnection, pushLocalSettingsToGH } from '../services/settingsService';
 import { getIST } from '../utils/marketTime';
+import { appendAiHistoryToGH } from '../services/github';
+import { buildModelSnapshot } from '../services/mlRanking';
 import Icon from '../components/Icon.jsx';
 import MtfDiagnostics from '../components/MtfDiagnostics.jsx';
 import { applyTheme, getTheme } from '../utils/theme';
@@ -257,9 +259,20 @@ function HistorySyncStatus({ mlModels, mlSnapshots, gh, loadConfCalibration, lg 
   const inSync = modelAt && historyAt && modelAt === historyAt;
   const hasGap = modelAt && historyAt && modelAt !== historyAt;
 
+  const [note, setNote] = useState('');
   const handleRefresh = async () => {
-    setBusy(true);
-    try { await loadConfCalibration?.(gh, true); } finally { setBusy(false); }
+    setBusy(true); setNote('');
+    try {
+      await loadConfCalibration?.(gh, true);
+      // The stored history is older than the live model (older retrain runs stamped it with the stock
+      // model's date), so reloading alone cannot fix it. Write the live model's snapshot, then reload.
+      if (hasGap && mlModels) {
+        const snap = buildModelSnapshot(mlModels);
+        const ok = snap ? await appendAiHistoryToGH(gh, snap) : false;
+        if (ok) await loadConfCalibration?.(gh, true);
+        else setNote('Could not write history to GitHub — check the token has write access.');
+      }
+    } finally { setBusy(false); }
   };
 
   return (
@@ -278,6 +291,7 @@ function HistorySyncStatus({ mlModels, mlSnapshots, gh, loadConfCalibration, lg 
             Model updated {modelAt} · newest history entry {historyAt || 'none'}
           </div>
         )}
+        {note && <div style={{ color: '#b91c1c', marginTop: 2 }}>{note}</div>}
       </div>
       <button onClick={handleRefresh} disabled={busy} style={{
         padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff',
