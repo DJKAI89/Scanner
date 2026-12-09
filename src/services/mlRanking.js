@@ -1494,6 +1494,11 @@ export function decidePromotion(candidate, incumbent, { force = false } = {}) {
   if (cEdge != null && iEdge != null) {
     if (cEdge < iEdge - 0.015 && cEdge < 0.01) return { promote: false, reason: `out-of-fold edge fell ${iEdge} -> ${cEdge}` };
     if (cEdge < -0.005 && iEdge >= 0.005) return { promote: false, reason: `candidate is below the base rate (edge ${cEdge}) while the live model is not (${iEdge})` };
+    // A big fall in honest edge is a regression even when the new edge is still positive. Not applied when the
+    // candidate saw far more data than the live model (>30% more), because the two numbers are then measured
+    // on different history and are not directly comparable.
+    const comparable = (cg.trainedOn || 0) <= (ig.trainedOn || 0) * 1.3;
+    if (comparable && cEdge < iEdge - 0.03) return { promote: false, reason: `out-of-fold edge dropped too much ${iEdge} -> ${cEdge}` };
   }
   return { promote: true, reason: cEdge != null ? `out-of-fold edge ${cEdge}${iEdge != null ? ` (live ${iEdge})` : ''}` : 'candidate accepted' };
 }
