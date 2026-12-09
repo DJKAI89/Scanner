@@ -1228,10 +1228,13 @@ export function splitModelForStorage(models) {
 export function mergeModelFromStorage(stockFile, optionFile) {
   if (!stockFile && !optionFile) return null;
   const meta = stockFile || optionFile;
+  // The NEWER of the two models' timestamps. Taking the stock file's alone made an option-only update look
+  // like the old stock date, so the history row was mislabelled and replaced an older row with the same key.
+  const newest = [stockFile?.computedAt, optionFile?.computedAt].filter(Boolean).sort().pop() || meta.computedAt;
   return {
     modelName: meta.modelName,
     version: meta.version,
-    computedAt: meta.computedAt,
+    computedAt: newest,
     stock: stockFile?.family?.global || null,
     option: optionFile?.family?.global || null,
     families: {
