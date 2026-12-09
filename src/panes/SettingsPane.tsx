@@ -312,7 +312,12 @@ function MlRankerSection({ mlModels, mlSnapshots, gh, loadConfCalibration, lg })
         Model: <strong>{mlModels.modelName}</strong>. It learns win probability from your own logged signals and nudges confidence up or down before ranking.
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 10 }}>
-        {cards.map(({ key, label, data }) => (
+        {cards.map(({ key, label, data }) => {
+          // honest (unseen-data) edge of the model that is actually serving, falling back to the global one
+          const fam = mlModels.families?.[key];
+          const served = fam?.segments?.[fam?.servingLabel] || fam?.global || data;
+          const oofEdge = served?.oof?.edge ?? data?.oof?.edge ?? null;
+          return (
           <div key={key} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '12px 14px' }}>
             <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 8 }}>{label}</div>
             {!data ? (
@@ -323,12 +328,21 @@ function MlRankerSection({ mlModels, mlSnapshots, gh, loadConfCalibration, lg })
                   <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Samples</div><div style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>{data.trainedOn}</div></div>
                   <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Win Rate</div><div style={{ fontSize: 14, fontWeight: 800, color: '#16a34a' }}>{Math.round(data.baseRate * 100)}%</div></div>
                   <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Accuracy</div><div style={{ fontSize: 14, fontWeight: 800, color: '#7c3aed' }}>{Math.round(data.accuracy * 100)}%</div></div>
-                  <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Edge</div><div style={{ fontSize: 14, fontWeight: 800, color: data.edge > 0 ? '#16a34a' : '#64748b' }}>{data.edge > 0 ? '+' : ''}{(data.edge * 100).toFixed(1)}</div></div>
+                  <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Edge (on training data)</div><div style={{ fontSize: 14, fontWeight: 800, color: data.edge > 0 ? '#16a34a' : '#64748b' }}>{data.edge > 0 ? '+' : ''}{(data.edge * 100).toFixed(1)}</div></div>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8, marginTop: 8 }}>
                   <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Walk-Forward</div><div style={{ fontSize: 12, fontWeight: 800, color: '#0f766e' }}>{Math.round(((data.walkForward?.accuracy || 0) || 0) * 100)}%</div></div>
                   <div><div style={{ fontSize: 10, color: '#94a3b8' }}>Serving Model</div><div style={{ fontSize: 12, fontWeight: 800, color: '#334155' }}>{mlSnapshots?.[0]?.[key]?.servingLabel || 'global'}</div></div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#94a3b8' }}>Unseen-data edge</div>
+                    {oofEdge != null
+                      ? <div style={{ fontSize: 14, fontWeight: 800, color: oofEdge > 0 ? '#16a34a' : '#dc2626' }}>{oofEdge > 0 ? '+' : ''}{(oofEdge * 100).toFixed(1)}</div>
+                      : <div style={{ fontSize: 12, fontWeight: 800, color: '#94a3b8' }}>—</div>}
+                  </div>
                 </div>
+                {oofEdge != null && oofEdge <= 0 && (
+                  <div style={{ marginTop: 6, fontSize: 10, color: '#b91c1c' }}>No skill on unseen data — this model has no say in ranking.</div>
+                )}
                 {data.topFeatures?.length > 0 && (
                   <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
                     <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 6 }}>TOP DRIVERS</div>
@@ -344,7 +358,8 @@ function MlRankerSection({ mlModels, mlSnapshots, gh, loadConfCalibration, lg })
               </>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
       <HistorySyncStatus mlModels={mlModels} mlSnapshots={mlSnapshots} gh={gh} loadConfCalibration={loadConfCalibration} lg={lg} />
       {!!mlSnapshots?.length && (
