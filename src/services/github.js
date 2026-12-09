@@ -42,7 +42,12 @@ async function _ghFetch(gh, path) {
     try {
       const r = await fetch(
         `https://api.github.com/repos/${gh.user}/${gh.repo}/contents/${path}`,
-        { headers: { Authorization: 'Bearer ' + gh.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } }
+        {
+          // GitHub answers with max-age=60, so without this the browser re-serves a file it read seconds ago —
+          // e.g. the history file right after the app rewrote it — and the page keeps showing the old data.
+          cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + gh.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+        }
       );
       if (r.status === 404) return null;
       if (!r.ok) throw new Error('HTTP ' + r.status);
