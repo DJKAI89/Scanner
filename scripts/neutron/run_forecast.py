@@ -81,33 +81,53 @@ def _gh(path, method="GET", body=None):
     return json.load(urllib.request.urlopen(req, timeout=60))
 
 
-def save_day(uid, date, symbol, forecast):
-    """neuron-forecasts/<uid>/<YYYY-MM-DD>.json — same user-wise, date-wise layout as signal-logs.
-    One file per day holding every symbol forecast that day. Read-merge-write with retry so two
-    runs finishing together (different symbols) never overwrite each other."""
-    path = f"neuron-forecasts/{uid}/{date}.json"
+def _rmw(path, mutate, message):
+    """Read-merge-write one JSON file in the data repo, retrying on a lost race (409/422) like ghWriteDay.
+    Pretty-printed with 2 spaces, exactly as the app's _ghPut does."""
     for attempt in range(5):
-        sha, day = None, {"forecasts": {}}
+        sha, doc = None, {}
         try:
             cur = _gh(path)
             sha = cur.get("sha")
-            day = json.loads(base64.b64decode(cur["content"]).decode() or "{}") or day
+            doc = json.loads(base64.b64decode(cur["content"]).decode() or "{}") or {}
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
-        day.setdefault("forecasts", {})[symbol] = forecast
-        day.update({"date": date, "upstoxId": uid, "lastUpdated": datetime.now(IST).isoformat(timespec="seconds")})
-        body = {"message": f"SCANNER neuron forecast · {uid} · {date} · {symbol}",
-                "content": base64.b64encode(json.dumps(day, separators=(",", ":")).encode()).decode()}
+        text = json.dumps(mutate(doc), indent=2, ensure_ascii=False)
+        body = {"message": message, "content": base64.b64encode(text.encode()).decode()}
         if sha:
             body["sha"] = sha
         try:
             _gh(path, "PUT", body)
-            return path
+            return
         except urllib.error.HTTPError as e:
             if e.code not in (409, 422) or attempt == 4:
                 raise
-            time.sleep(1 + attempt)  # lost the race — re-read and merge again
+            time.sleep(1 + attempt)
+
+
+def save_day(uid, date, symbol, forecast):
+    """Same layout as signal-logs: neuron-forecasts/<uid>/<YYYY-MM-DD>.json (one file per day, every
+    symbol of that day inside) plus neuron-forecasts/<uid>/index.json = {dates, updatedAt}."""
+    folder = f"neuron-forecasts/{uid}"
+    now = datetime.now(IST).isoformat(timespec="seconds")
+
+    def add_symbol(doc):
+        doc.setdefault("forecasts", {})[symbol] = forecast
+        doc.update({"lastUpdated": now, "upstoxId": uid, "date": date})
+        return doc
+
+    def add_date(doc):
+        doc["dates"] = sorted(set(doc.get("dates", [])) | {date})
+        doc["updatedAt"] = now
+        return doc
+
+    _rmw(f"{folder}/{date}.json", add_symbol, f"SCANNER neuron forecast · {uid} · {date}")
+    try:  # like ghUpdateIndex: a missed index refresh must never lose the forecast itself
+        _rmw(f"{folder}/index.json", add_date, f"SCANNER neuron index · {uid}")
+    except Exception as e:
+        log(f"index update skipped: {e}")
+    return f"{folder}/{date}.json"
 
 
 def main():
