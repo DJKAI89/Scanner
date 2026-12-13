@@ -50,18 +50,36 @@ export async function readForecast(gh, userId, symbol) {
   return null;
 }
 
-// Starts the workflow. Returns the dispatch time (ms) used to find the matching run.
-export async function dispatchForecast(gh, { userId, symbol, instrumentKey, company }) {
+// The branch to run on: the default branch if it has the workflow file, otherwise the first other
+// branch that does (so it works from a feature branch before anything is merged to main).
+let refCache = '';
+async function resolveRef(gh) {
+  if (refCache) return refCache;
   const repoRes = await fetch(repoUrl(gh, ''), { headers: headers(gh) });
   if (!repoRes.ok) throw new Error('Cannot read the GitHub repo (HTTP ' + repoRes.status + ')');
-  const ref = (await repoRes.json()).default_branch || 'main';
+  const def = (await repoRes.json()).default_branch || 'main';
+  const brRes = await fetch(repoUrl(gh, '/branches?per_page=100'), { headers: headers(gh) });
+  const others = brRes.ok ? (await brRes.json()).map((b) => b.name).filter((n) => n !== def) : [];
+  for (const name of [def, ...others]) {
+    const r = await fetch(repoUrl(gh, `/contents/.github/workflows/${WORKFLOW}?ref=${encodeURIComponent(name)}`), { headers: headers(gh) });
+    if (r.ok) { refCache = name; return name; }
+  }
+  throw new Error(`${WORKFLOW} was not found on any branch — add .github/workflows/${WORKFLOW} to your working branch`);
+}
+
+// Starts the workflow. Returns the dispatch time (ms) used to find the matching run.
+export async function dispatchForecast(gh, { userId, symbol, instrumentKey, company }) {
+  const ref = await resolveRef(gh);
   const startedAt = Date.now();
   const r = await fetch(repoUrl(gh, `/actions/workflows/${WORKFLOW}/dispatches`), {
     method: 'POST',
     headers: { ...headers(gh), 'Content-Type': 'application/json' },
     body: JSON.stringify({ ref, inputs: { symbol, instrument_key: instrumentKey, user_id: neuronUid(userId), company: company || '' } }),
   });
-  if (r.status === 404) throw new Error(`${WORKFLOW} not found on branch "${ref}" — merge the workflow file into that branch first`);
+  if (r.status === 404) {
+    refCache = '';
+    throw new Error(`GitHub has not registered ${WORKFLOW} on branch "${ref}" yet. Push a change to that workflow file on "${ref}" (its push trigger registers it), wait a minute, then try again`);
+  }
   if (r.status === 403 || r.status === 401) throw new Error('GitHub token needs "Actions: write" permission to start the forecast');
   if (!r.ok) throw new Error('Could not start the forecast (HTTP ' + r.status + ')');
   return startedAt;
