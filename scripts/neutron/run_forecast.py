@@ -37,13 +37,22 @@ def upstox_daily(key, token):
     to = datetime.now(IST).date()
     frm = to - timedelta(days=365 * HISTORY_YEARS)
     url = f"https://api.upstox.com/v3/historical-candle/{urllib.parse.quote(key, safe='')}/days/1/{to}/{frm}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    # Upstox sits behind a firewall that can reject Python's default "Python-urllib" agent with 403,
+    # so send a normal agent string (the Node scripts get one automatically).
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (compatible; ScannerNeuron/1.0)"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             body = json.load(r)
     except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            pass
         hint = " — Upstox token expired, log in to the Scanner once to re-sync it" if e.code == 401 else ""
-        raise SystemExit(f"Upstox candles HTTP {e.code}{hint}")
+        raise SystemExit(f"Upstox candles HTTP {e.code}{hint} {detail}".strip())
     candles = (body.get("data") or {}).get("candles") or []
     if len(candles) < 400:
         raise SystemExit(f"Only {len(candles)} daily candles for {key} — not enough history to train")
