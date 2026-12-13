@@ -38,20 +38,25 @@ const decode = (file) => {
   return JSON.parse(new TextDecoder().decode(bytes));
 };
 
-// Newest saved forecast for a symbol (looks through the latest day files), or null.
+// Newest saved forecast for a symbol. Reads neuron-forecasts/<uid>/index.json (like signal-logs) to find
+// the latest days, falling back to a folder listing when there is no index yet. Returns null if none.
 export async function readForecast(gh, userId, symbol) {
   const folder = `neuron-forecasts/${neuronUid(userId)}`;
-  const list = await fetch(repoUrl(gh, `/contents/${folder}`), { cache: 'no-store', headers: headers(gh) });
-  if (list.status === 404) return null;
-  if (!list.ok) throw new Error('GitHub read failed (HTTP ' + list.status + ')');
-  const days = (await list.json())
-    .map((f) => f.name)
-    .filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n))
-    .sort()
-    .reverse()
-    .slice(0, 10);
+  const get = (path) => fetch(repoUrl(gh, `/contents/${path}`), { cache: 'no-store', headers: headers(gh) });
+  let days = [];
+  const ix = await get(`${folder}/index.json`);
+  if (ix.ok) {
+    days = (decode(await ix.json())?.dates || []).slice().sort().reverse().slice(0, 10).map((d) => `${d}.json`);
+  } else if (ix.status === 404) {
+    const list = await get(folder);
+    if (list.status === 404) return null;
+    if (!list.ok) throw new Error('GitHub read failed (HTTP ' + list.status + ')');
+    days = (await list.json()).map((f) => f.name).filter((n) => /^\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().reverse().slice(0, 10);
+  } else {
+    throw new Error('GitHub read failed (HTTP ' + ix.status + ')');
+  }
   for (const name of days) {
-    const r = await fetch(repoUrl(gh, `/contents/${folder}/${name}`), { cache: 'no-store', headers: headers(gh) });
+    const r = await get(`${folder}/${name}`);
     if (!r.ok) continue;
     const hit = decode(await r.json())?.forecasts?.[symbol];
     if (hit) return hit;
