@@ -3,6 +3,11 @@ name: Neuron Forecast
 # Triggered from the Scanner "Neuron Forecast" page (workflow_dispatch). Trains NSE-Neuron's
 # 4 models on Upstox daily candles and saves neuron-forecasts/<uid>/<YYYY-MM-DD>.json to the data repo.
 on:
+  # A push to this file makes GitHub register the workflow on the branch it is pushed to, so the
+  # Scanner can dispatch it from a feature branch before it is merged to main. The job is skipped.
+  push:
+    paths:
+      - '.github/workflows/neuron-forecast.yml'
   workflow_dispatch:
     inputs:
       symbol:
@@ -28,6 +33,7 @@ permissions:
 
 jobs:
   forecast:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
