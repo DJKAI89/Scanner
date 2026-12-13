@@ -16,6 +16,7 @@ const PortfolioPane = lazy(() => import('./panes/PortfolioPane'));
 const LookupPane = lazy(() => import('./panes/LookupPane'));
 const LogPane = lazy(() => import('./panes/LogPane'));
 const AnalysisPane = lazy(() => import('./panes/AnalysisPane'));
+const NeuronPane = lazy(() => import('./panes/NeuronPane'));
 const HeatmapPane = lazy(() => import('./panes/HeatmapPane'));
 const SettingsPane = lazy(() => import('./panes/SettingsPane'));
 
@@ -28,6 +29,7 @@ const PANES = {
   lookup: LookupPane,
   log: LogPane,
   analysis: AnalysisPane,
+  neuron: NeuronPane,
   heatmap: HeatmapPane,
   settings: SettingsPane,
 };
