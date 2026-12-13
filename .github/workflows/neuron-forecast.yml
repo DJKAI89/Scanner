@@ -1,0 +1,50 @@
+name: Neuron Forecast
+
+# Triggered from the Scanner "Neuron Forecast" page (workflow_dispatch). Trains NSE-Neuron's
+# 4 models on Upstox daily candles and saves neuron-forecasts/<uid>/<YYYY-MM-DD>.json to the data repo.
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: NSE symbol (e.g. SBIN)
+        required: true
+      instrument_key:
+        description: Upstox instrument key (e.g. NSE_EQ|INE062A01020)
+        required: true
+      user_id:
+        description: Scanner user id (folder name, same as signal-logs/<uid>)
+        required: true
+      company:
+        description: Company name (optional)
+        required: false
+        default: ''
+
+concurrency:
+  group: neuron-${{ inputs.symbol }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: scripts/neuron/requirements.txt
+      - run: pip install -r scripts/neuron/requirements.txt
+      - run: python scripts/neuron/run_forecast.py --symbol "$SYMBOL" --key "$INSTRUMENT_KEY" --name "$COMPANY" --user "$USER_ID"
+        env:
+          SYMBOL: ${{ inputs.symbol }}
+          INSTRUMENT_KEY: ${{ inputs.instrument_key }}
+          COMPANY: ${{ inputs.company }}
+          USER_ID: ${{ inputs.user_id }}
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ secrets.AI_GH_TOKEN }}
+          GH_USER: ${{ secrets.AI_GH_USER }}
+          GH_REPO: ${{ secrets.AI_GH_REPO }}
