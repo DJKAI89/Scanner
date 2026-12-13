@@ -66,6 +66,7 @@ export const TABS = [
   { id: 'optAnalysis', icon: '🧮', label: 'Option Analysis', pageLabel: '🧮 Option Analysis' },
   { id: 'portfolio', icon: '💼', label: 'Portfolio',     pageLabel: '💼 Portfolio'   },
   { id: 'lookup',    icon: '🔍', label: 'Analyse Stock', pageLabel: '🔍 Analyse Stock'     },
+  { id: 'neuron',    icon: '🧠', label: 'Neuron Forecast', pageLabel: '🧠 Neuron Forecast' },
   { id: 'log',       icon: '📋', label: 'Signal Log',    pageLabel: '📋 Signal Log'  },
   { id: 'analysis',  icon: '📊', label: 'Performance',      pageLabel: '📊 Performance'    },
   { id: 'heatmap',   icon: '🌡', label: 'Market Heatmap',  pageLabel: '🌡 Market Heatmap' },
