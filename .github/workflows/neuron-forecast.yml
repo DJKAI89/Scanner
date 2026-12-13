@@ -1,4 +1,5 @@
 name: Neuron Forecast
+run-name: "Neuron Forecast · ${{ inputs.symbol }}"
 
 # Triggered from the Scanner "Neuron Forecast" page (workflow_dispatch). Trains NSE-Neuron's
 # 4 models on Upstox daily candles and saves neuron-forecasts/<uid>/<YYYY-MM-DD>.json to the DATA repo (AI_GH_USER/AI_GH_REPO,
@@ -27,7 +28,7 @@ on:
 
 concurrency:
   group: neuron-${{ inputs.symbol }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
