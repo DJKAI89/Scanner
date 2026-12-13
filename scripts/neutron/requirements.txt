@@ -1,0 +1,14 @@
+# Runtime for scripts/neuron/run_forecast.py (NSE-Neuron models, Upstox data).
+# nselib is only imported by NSE-Neuron's modules, never called (data comes from Upstox).
+tensorflow-cpu==2.17.1
+numpy<2
+pandas<2.3
+scikit-learn
+statsmodels
+nselib
+TA-Lib
+tabulate
+matplotlib
+# imported (never called) by NSE-Neuron's models/__init__.py
+yfinance
+seaborn
