@@ -9,6 +9,14 @@ import { loadPortfolio, enrichPortfolioRows } from './portfolioService';
 
 const GH_API = 'https://api.github.com';
 const WORKFLOW = 'neuron-forecast.yml';
+// The workflow + scripts/neuron live in the CODE repo (Scanner). Forecasts are saved to the DATA repo
+// (the one in Settings → GitHub, e.g. scannerfile) by the workflow itself. Override the code repo
+// with localStorage 'scanner_code_repo' = 'user/repo' if it is ever renamed.
+const CODE_REPO = { user: 'DJKAI89', repo: 'Scanner' };
+function codeRepo() {
+  const [u, r] = String(localStorage.getItem('scanner_code_repo') || '').split('/');
+  return u && r ? { user: u, repo: r } : CODE_REPO;
+}
 
 function headers(gh) {
   return {
@@ -17,7 +25,8 @@ function headers(gh) {
     'X-GitHub-Api-Version': '2022-11-28',
   };
 }
-const repoUrl = (gh, path) => `${GH_API}/repos/${gh.user}/${gh.repo}${path}`;
+const repoUrl = (gh, path) => `${GH_API}/repos/${gh.user}/${gh.repo}${path}`;           // data repo
+const codeUrl = (path) => `${GH_API}/repos/${codeRepo().user}/${codeRepo().repo}${path}`;  // code repo (workflow)
 export const hasGh = (gh) => Boolean(gh?.token && gh?.user && gh?.repo);
 
 // Same sanitising as github.js _uid(), so the folder name matches signal-logs/<uid>.
@@ -55,30 +64,30 @@ export async function readForecast(gh, userId, symbol) {
 let refCache = '';
 async function resolveRef(gh) {
   if (refCache) return refCache;
-  const repoRes = await fetch(repoUrl(gh, ''), { headers: headers(gh) });
+  const repoRes = await fetch(codeUrl(''), { headers: headers(gh) });
   if (!repoRes.ok) throw new Error('Cannot read the GitHub repo (HTTP ' + repoRes.status + ')');
   const def = (await repoRes.json()).default_branch || 'main';
-  const brRes = await fetch(repoUrl(gh, '/branches?per_page=100'), { headers: headers(gh) });
+  const brRes = await fetch(codeUrl('/branches?per_page=100'), { headers: headers(gh) });
   const others = brRes.ok ? (await brRes.json()).map((b) => b.name).filter((n) => n !== def) : [];
   for (const name of [def, ...others]) {
-    const r = await fetch(repoUrl(gh, `/contents/.github/workflows/${WORKFLOW}?ref=${encodeURIComponent(name)}`), { headers: headers(gh) });
+    const r = await fetch(codeUrl(`/contents/.github/workflows/${WORKFLOW}?ref=${encodeURIComponent(name)}`), { headers: headers(gh) });
     if (r.ok) { refCache = name; return name; }
   }
-  throw new Error(`${WORKFLOW} was not found on any branch — add .github/workflows/${WORKFLOW} to your working branch`);
+  throw new Error(`${WORKFLOW} was not found on any branch of ${codeRepo().user}/${codeRepo().repo} — add .github/workflows/${WORKFLOW} there`);
 }
 
 // Starts the workflow. Returns the dispatch time (ms) used to find the matching run.
 export async function dispatchForecast(gh, { userId, symbol, instrumentKey, company }) {
   const ref = await resolveRef(gh);
   const startedAt = Date.now();
-  const r = await fetch(repoUrl(gh, `/actions/workflows/${WORKFLOW}/dispatches`), {
+  const r = await fetch(codeUrl(`/actions/workflows/${WORKFLOW}/dispatches`), {
     method: 'POST',
     headers: { ...headers(gh), 'Content-Type': 'application/json' },
     body: JSON.stringify({ ref, inputs: { symbol, instrument_key: instrumentKey, user_id: neuronUid(userId), company: company || '' } }),
   });
   if (r.status === 404) {
     refCache = '';
-    throw new Error(`GitHub has not registered ${WORKFLOW} on branch "${ref}" yet. Push a change to that workflow file on "${ref}" (its push trigger registers it), wait a minute, then try again`);
+    throw new Error(`GitHub has not registered ${WORKFLOW} in ${codeRepo().user}/${codeRepo().repo} on branch "${ref}" yet. Push a change to that workflow file on "${ref}" (its push trigger registers it), wait a minute, then try again`);
   }
   if (r.status === 403 || r.status === 401) throw new Error('GitHub token needs "Actions: write" permission to start the forecast');
   if (!r.ok) throw new Error('Could not start the forecast (HTTP ' + r.status + ')');
@@ -88,7 +97,7 @@ export async function dispatchForecast(gh, { userId, symbol, instrumentKey, comp
 // Latest workflow run created at/after `sinceMs` → { status, conclusion, url } or null if not visible yet.
 export async function latestRun(gh, sinceMs) {
   const r = await fetch(
-    repoUrl(gh, `/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=5`),
+    codeUrl(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=5`),
     { cache: 'no-store', headers: headers(gh) }
   );
   if (!r.ok) return null;
