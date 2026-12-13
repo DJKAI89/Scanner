@@ -1,7 +1,8 @@
 name: Neuron Forecast
 
 # Triggered from the Scanner "Neuron Forecast" page (workflow_dispatch). Trains NSE-Neuron's
-# 4 models on Upstox daily candles and saves neuron-forecasts/<uid>/<YYYY-MM-DD>.json to the data repo.
+# 4 models on Upstox daily candles and saves neuron-forecasts/<uid>/<YYYY-MM-DD>.json to the DATA repo (AI_GH_USER/AI_GH_REPO,
+# the same secrets monitor-signals.yml uses). The workflow itself lives in the Scanner code repo.
 on:
   # A push to this file makes GitHub register the workflow on the branch it is pushed to, so the
   # Scanner can dispatch it from a feature branch before it is merged to main. The job is skipped.
@@ -38,13 +39,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/neutron   # only the Python code is needed
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: scripts/neuron/requirements.txt
-      - run: pip install -r scripts/neuron/requirements.txt
-      - run: python scripts/neuron/run_forecast.py --symbol "$SYMBOL" --key "$INSTRUMENT_KEY" --name "$COMPANY" --user "$USER_ID"
+          cache-dependency-path: scripts/neutron/requirements.txt
+      - run: pip install -r scripts/neutron/requirements.txt
+      - run: python scripts/neutron/run_forecast.py --symbol "$SYMBOL" --key "$INSTRUMENT_KEY" --name "$COMPANY" --user "$USER_ID"
         env:
           SYMBOL: ${{ inputs.symbol }}
           INSTRUMENT_KEY: ${{ inputs.instrument_key }}
