@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
-  hasGh, readForecast, dispatchForecast, latestRun, checkHolding,
+  hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
 
 // Light colours only — the app's dark theme inverts the page, so nothing here sets a dark background.
@@ -236,6 +236,7 @@ export default function NeuronPane() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [run, setRun] = useState(null); // { startedAt, status, url }
+  const [info, setInfo] = useState('');
   const [hold, setHold] = useState({ loading: false, holding: null, position: null, error: '' });
   const [recent, setRecent] = useState(() => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } });
   const skipDd = useRef(false);
@@ -254,7 +255,7 @@ export default function NeuronPane() {
     const s = (symbol || sym).trim().toUpperCase();
     if (!s) return;
     skipDd.current = true;
-    setSym(s); setActive(s); setDd([]); setData(null); setError(''); setRun(null); setAlgo('best'); setTab('forecast');
+    setSym(s); setActive(s); setDd([]); setData(null); setError(''); setInfo(''); setRun(null); setAlgo('best'); setTab('forecast');
     const next = [s, ...recent.filter((r) => r !== s)].slice(0, 5);
     setRecent(next);
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
@@ -264,12 +265,22 @@ export default function NeuronPane() {
     setBusy(true);
     try { setData(await readForecast(gh, userId, s)); } catch (e) { setError(e.message); }
     setBusy(false);
+    const mine = (await activeRuns(gh)).find((r) => r.symbol === s);
+    if (mine) { setRun({ startedAt: mine.createdAt, status: mine.status, url: mine.url }); setInfo(`Forecast is already running for ${s}.`); }
   }
 
   async function start() {
     if (!userId) { setError('Log in with Upstox first — forecasts are saved under your user id.'); return; }
     if (!inst?.key) { setError(`${active} is not in the scanner's stock list, so its Upstox instrument key is unknown.`); return; }
-    setError('');
+    setError(''); setInfo('');
+    const busyRuns = await activeRuns(gh);
+    if (busyRuns.length) {
+      const names = [...new Set(busyRuns.map((r) => r.symbol).filter(Boolean))];
+      setInfo(`Forecast is already running for ${names.length ? names.join(', ') : 'another stock'}. Please wait until it finishes.`);
+      const mine = busyRuns.find((r) => r.symbol === active);
+      if (mine) setRun({ startedAt: mine.createdAt, status: mine.status, url: mine.url });
+      return;
+    }
     try {
       const startedAt = await dispatchForecast(gh, { userId, symbol: active, instrumentKey: inst.key, company: inst.n });
       setRun({ startedAt, status: 'queued', url: '' });
@@ -284,12 +295,12 @@ export default function NeuronPane() {
     const id = setInterval(async () => {
       if (Date.now() - run.startedAt > 50 * 60000) { setRun({ ...run, status: 'failed' }); setError('Timed out waiting for the forecast run.'); return; }
       try {
-        const r = await latestRun(gh, run.startedAt);
+        const r = await latestRun(gh, run.startedAt, sym0);
         if (!r) return;
         if (r.status !== 'completed') { setRun((p) => (p ? { ...p, status: r.status, url: r.url } : p)); return; }
-        if (r.conclusion !== 'success') { setRun((p) => (p ? { ...p, status: 'failed', url: r.url } : p)); setError(`Forecast run ${r.conclusion}. Open the run log for details.`); return; }
+        if (r.conclusion !== 'success') { setRun((p) => (p ? { ...p, status: 'failed', url: r.url } : p)); setError(r.conclusion === 'cancelled' ? 'Forecast run was cancelled. Press Run Forecast to start it again.' : `Forecast run ${r.conclusion}. Open the run log for details.`); return; }
         const d = await readForecast(gh, userId, sym0);
-        if (d && new Date(d.generated_at).getTime() >= run.startedAt - 120000) { setData(d); setRun(null); }
+        if (d && new Date(d.generated_at).getTime() >= run.startedAt - 120000) { setData(d); setRun(null); setInfo(''); }
       } catch { /* transient — try again next tick */ }
     }, 15000);
     return () => clearInterval(id);
@@ -376,6 +387,11 @@ export default function NeuronPane() {
         {error && (
           <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>
             {error} {run?.url && <a href={run.url} target="_blank" rel="noreferrer" style={{ color: '#b91c1c', fontWeight: 700 }}>Open run log</a>}
+          </div>
+        )}
+        {info && (
+          <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>
+            ℹ️ {info}
           </div>
         )}
         {running && (
