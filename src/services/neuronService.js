@@ -99,15 +99,30 @@ export async function dispatchForecast(gh, { userId, symbol, instrumentKey, comp
   return startedAt;
 }
 
-// Latest workflow run created at/after `sinceMs` → { status, conclusion, url } or null if not visible yet.
-export async function latestRun(gh, sinceMs) {
+// The workflow names each run "Neuron Forecast · <SYMBOL>" (run-name), so the symbol can be read back.
+const symbolOf = (run) => (String(run.display_title || run.name || '').split('·')[1] || '').trim().toUpperCase();
+
+// Forecast runs that are queued or training right now (any stock). Ignores anything older than the
+// 45-minute job timeout, so a run GitHub never finished cannot block the page forever.
+export async function activeRuns(gh) {
+  try {
+    const r = await fetch(codeUrl(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=10`), { cache: 'no-store', headers: headers(gh) });
+    if (!r.ok) return [];
+    return ((await r.json()).workflow_runs || [])
+      .filter((x) => x.status !== 'completed' && Date.now() - new Date(x.created_at).getTime() < 60 * 60000)
+      .map((x) => ({ symbol: symbolOf(x), status: x.status, url: x.html_url, createdAt: new Date(x.created_at).getTime() }));
+  } catch { return []; }
+}
+
+// Latest run for `symbol` created at/after `sinceMs` → { status, conclusion, url } or null if not visible yet.
+export async function latestRun(gh, sinceMs, symbol) {
   const r = await fetch(
-    codeUrl(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=5`),
+    codeUrl(`/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=10`),
     { cache: 'no-store', headers: headers(gh) }
   );
   if (!r.ok) return null;
-  const runs = (await r.json()).workflow_runs || [];
-  const run = runs.find((x) => new Date(x.created_at).getTime() >= sinceMs - 60000);
+  const run = ((await r.json()).workflow_runs || []).find((x) =>
+    new Date(x.created_at).getTime() >= sinceMs - 60000 && (!symbol || !symbolOf(x) || symbolOf(x) === symbol));
   return run ? { status: run.status, conclusion: run.conclusion, url: run.html_url } : null;
 }
 
