@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import NeuronChart from '../components/NeuronChart';
+import LiveChart from '../components/LiveChart';
 import {
   hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
@@ -19,7 +19,6 @@ const SIG = {
   HOLD: { bg: '#fef3c7', fg: '#b45309' },
 };
 const ALGO_COLOR = { lstm: '#3b82f6', bilstm: '#a855f7', gru: '#f97316', cnn_lstm: '#22c55e' };
-const NO_LINES = [];
 const REGIME = { BULL: '#16a34a', BEAR: '#dc2626', SIDEWAYS: '#d97706' };
 const UP = '#16a34a';
 const DN = '#dc2626';
@@ -284,6 +283,7 @@ export default function NeuronPane() {
     if (a) return [{ id: cur, name: a.name, color: ALGO_COLOR[cur] || '#4f46e5', rows: a.forecast || [], markers: true, band: true }];
     return Object.entries(data.algos).map(([id, v]) => ({ id, name: v.name, color: ALGO_COLOR[id] || '#4f46e5', rows: v.forecast || [], markers: id === data.best_algo }));
   }, [data, cur]); // eslint-disable-line
+  const seed = useMemo(() => (data?.historical || []).map((h) => [Date.parse(h.date + 'T00:00:00+05:30'), h.open ?? h.close, h.high, h.low, h.close, h.volume || 0]), [data]);
 
   const input = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 14, fontWeight: 700, background: '#fff', color: '#0f172a' };
   const analyseBtn = { padding: '10px 16px', borderRadius: 10, border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer', flexShrink: 0 };
@@ -433,7 +433,7 @@ export default function NeuronPane() {
 
             {tab === 'chart' && (
               <Card title="Candlestick + Forecast" right={a ? <span style={{ fontSize: 10.5, color: ALGO_COLOR[cur] || '#4f46e5', fontWeight: 700 }}>- - {a.name}</span> : <span style={{ fontSize: 10.5, color: '#64748b' }}>all models</span>}>
-                <NeuronChart hist={data.historical} lines={chartLines} compact={mobile} />
+                <LiveChart instrKey={inst?.key || ''} candles={seed} symbol={active} forecast={chartLines} />
               </Card>
             )}
 
@@ -465,7 +465,7 @@ export default function NeuronPane() {
                     </Card>
                   </div>
                 </div>
-                <Card title="Historical candlestick"><NeuronChart hist={data.historical} lines={NO_LINES} compact={mobile} /></Card>
+                <Card title="Price chart"><LiveChart instrKey={inst?.key || ''} candles={seed} symbol={active} /></Card>
               </>
             )}
 
