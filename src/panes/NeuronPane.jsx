@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import NeuronChart from '../components/NeuronChart';
 import {
   hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
@@ -17,6 +18,8 @@ const SIG = {
   SELL: { bg: '#fee2e2', fg: '#b91c1c' },
   HOLD: { bg: '#fef3c7', fg: '#b45309' },
 };
+const ALGO_COLOR = { lstm: '#3b82f6', bilstm: '#a855f7', gru: '#f97316', cnn_lstm: '#22c55e' };
+const NO_LINES = [];
 const REGIME = { BULL: '#16a34a', BEAR: '#dc2626', SIDEWAYS: '#d97706' };
 const UP = '#16a34a';
 const DN = '#dc2626';
@@ -45,9 +48,9 @@ function useIsMobile() {
 }
 const shortDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
 
-function Card({ title, right, children, accent = '#4f46e5' }) {
+function Card({ title, right, children, accent = '#4f46e5', clip = true }) {
   return (
-    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, overflow: 'hidden', marginBottom: 12, boxShadow: '0 1px 4px rgba(0,0,0,.04)' }}>
+    <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, overflow: clip ? 'hidden' : 'visible', marginBottom: 12, boxShadow: '0 1px 4px rgba(0,0,0,.04)' }}>
       {title && (
         <div style={{ padding: '10px 14px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -74,64 +77,6 @@ function SigPill({ s }) {
 
 const th = { textAlign: 'right', padding: '8px 10px', fontSize: 10, fontWeight: 700, color: '#64748b', letterSpacing: 0.5, whiteSpace: 'nowrap', borderBottom: '1px solid #e2e8f0' };
 const td = { textAlign: 'right', padding: '9px 10px', fontSize: 12, fontFamily: 'ui-monospace,Consolas,monospace', whiteSpace: 'nowrap', borderBottom: '1px solid #f1f5f9' };
-
-// ── SVG candlestick chart with optional forecast overlay ──
-function CandleChart({ hist, forecast, lastClose, compact }) {
-  const bars = (hist || []).slice(compact ? -40 : -60);
-  if (!bars.length) return <div style={{ color: '#94a3b8', fontSize: 12 }}>No price history in this forecast.</div>;
-  const fc = forecast || [];
-  const W = compact ? 420 : 720, H = 300, L = 8, R = 52, T = 12, B = 22;
-  const n = bars.length + fc.length;
-  const step = (W - L - R) / n;
-  const x = (i) => L + (i + 0.5) * step;
-  const prices = bars.flatMap((b) => [b.high, b.low]).concat(fc.flatMap((f) => [f.high, f.low, f.close]));
-  const lo = Math.min(...prices), hi = Math.max(...prices), span = hi - lo || 1;
-  const y = (p) => T + ((hi - p) / span) * (H - T - B);
-  const ticks = [0, 1, 2, 3, 4].map((k) => lo + (span * k) / 4);
-  const bw = Math.max(2, step * 0.6);
-  const line = [[x(bars.length - 1), y(lastClose ?? bars[bars.length - 1].close)]].concat(fc.map((f, i) => [x(bars.length + i), y(f.close)]));
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Candlestick chart with forecast">
-      {ticks.map((t, i) => (
-        <g key={i}>
-          <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#eef2f7" />
-          <text x={W - R + 6} y={y(t) + 3} fontSize="10" fill="#64748b">{t.toFixed(t > 1000 ? 0 : 1)}</text>
-        </g>
-      ))}
-      {bars.map((b, i) => {
-        const o = b.open ?? b.close;
-        const up = b.close >= o;
-        const c = up ? UP : DN;
-        return (
-          <g key={b.date}>
-            <line x1={x(i)} x2={x(i)} y1={y(b.high)} y2={y(b.low)} stroke={c} />
-            <rect x={x(i) - bw / 2} y={y(Math.max(o, b.close))} width={bw} height={Math.max(1, Math.abs(y(o) - y(b.close)))} fill={c} />
-          </g>
-        );
-      })}
-      {fc.length > 0 && (
-        <g>
-          <line x1={x(bars.length - 0.5)} x2={x(bars.length - 0.5)} y1={T} y2={H - B} stroke="#cbd5e1" strokeDasharray="3 3" />
-          {fc.map((f, i) => (
-            <line key={'r' + i} x1={x(bars.length + i)} x2={x(bars.length + i)} y1={y(f.high)} y2={y(f.low)} stroke="#a5b4fc" strokeWidth="3" strokeLinecap="round" />
-          ))}
-          <polyline points={line.map((p) => p.join(',')).join(' ')} fill="none" stroke="#4f46e5" strokeWidth="1.6" strokeDasharray="5 4" />
-          {fc.map((f, i) => {
-            const c = SIG[f.signal?.label]?.fg || '#4f46e5';
-            return (
-              <g key={'m' + i}>
-                <circle cx={x(bars.length + i)} cy={y(f.close)} r="4" fill={c} />
-                {f.signal?.label && <text x={x(bars.length + i)} y={y(f.high) - 6} fontSize="9" fontWeight="700" textAnchor="middle" fill={c}>{f.signal.label}</text>}
-              </g>
-            );
-          })}
-        </g>
-      )}
-      <text x={L} y={H - 6} fontSize="10" fill="#64748b">{bars[0].date}</text>
-      <text x={W - R} y={H - 6} fontSize="10" fill="#64748b" textAnchor="end">{fc.length ? fc[fc.length - 1].date : bars[bars.length - 1].date}</text>
-    </svg>
-  );
-}
 
 function ForecastTable({ algo, compact }) {
   const f = algo.forecast || [];
@@ -265,7 +210,15 @@ export default function NeuronPane() {
     if (!sym) { setDd([]); return; }
     if (skipDd.current) { skipDd.current = false; setDd([]); return; }
     const q = sym.toUpperCase();
-    setDd((stocks || []).filter((s) => s.s.startsWith(q) || s.n?.toUpperCase().includes(q)).slice(0, 10));
+    const rank = (st) => (st.s === q ? 0 : st.s.startsWith(q) ? 1 : String(st.n || '').toUpperCase().includes(q) ? 2 : 9);
+    setDd(
+      (stocks || [])
+        .map((st) => ({ st, r: rank(st) }))
+        .filter((x) => x.r < 9)
+        .sort((x, y) => x.r - y.r || x.st.s.localeCompare(y.st.s))
+        .slice(0, 10)
+        .map((x) => x.st)
+    );
   }, [sym, stocks]);
 
   async function pick(symbol) {
@@ -326,6 +279,11 @@ export default function NeuronPane() {
   const a = cur && cur !== 'all' ? data.algos[cur] : null;
   const running = run && run.status !== 'failed';
   const mobile = useIsMobile();
+  const chartLines = useMemo(() => {
+    if (!data) return [];
+    if (a) return [{ id: cur, name: a.name, color: ALGO_COLOR[cur] || '#4f46e5', rows: a.forecast || [], markers: true, band: true }];
+    return Object.entries(data.algos).map(([id, v]) => ({ id, name: v.name, color: ALGO_COLOR[id] || '#4f46e5', rows: v.forecast || [], markers: id === data.best_algo }));
+  }, [data, cur]); // eslint-disable-line
 
   const input = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 14, fontWeight: 700, background: '#fff', color: '#0f172a' };
   const analyseBtn = { padding: '10px 16px', borderRadius: 10, border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer', flexShrink: 0 };
@@ -333,13 +291,13 @@ export default function NeuronPane() {
   const algoList = data ? ALGOS.filter((x) => x.id === 'all' || data.algos[x.id]) : [];
 
   const searchCard = (
-    <Card>
+    <Card clip={false}>
       {!mobile && <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 6 }}>NSE Symbol</div>}
       <div style={{ display: 'flex', gap: 8 }}>
         <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
           <input value={sym} onChange={(e) => setSym(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && pick()} placeholder={mobile ? 'Search NSE symbol, e.g. SBIN' : 'e.g. SBIN'} style={input} autoCapitalize="characters" />
           {dd.length > 0 && (
-            <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 20, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 8px 20px rgba(0,0,0,.12)', maxHeight: 260, overflowY: 'auto', marginTop: 4 }}>
+            <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 20, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 8px 20px rgba(0,0,0,.12)', maxHeight: mobile ? 220 : 260, overflowY: 'auto', marginTop: 4 }}>
               {dd.map((s) => (
                 <div key={s.key} onClick={() => pick(s.s)} style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12, borderBottom: '1px solid #f1f5f9' }}>
                   <b>{s.s}</b> <span style={{ color: '#64748b' }}>{s.n}</span>
@@ -474,8 +432,8 @@ export default function NeuronPane() {
             {tab === 'forecast' && (a ? <ForecastTable algo={a} compact={mobile} /> : <CompareCard data={data} compact={mobile} />)}
 
             {tab === 'chart' && (
-              <Card title="Candlestick + Forecast" right={a && <span style={{ fontSize: 10.5, color: '#4f46e5', fontWeight: 700 }}>- - {a.name}</span>}>
-                <CandleChart hist={data.historical} forecast={a?.forecast || data.algos[data.best_algo]?.forecast} lastClose={data.last_close} compact={mobile} />
+              <Card title="Candlestick + Forecast" right={a ? <span style={{ fontSize: 10.5, color: ALGO_COLOR[cur] || '#4f46e5', fontWeight: 700 }}>- - {a.name}</span> : <span style={{ fontSize: 10.5, color: '#64748b' }}>all models</span>}>
+                <NeuronChart hist={data.historical} lines={chartLines} compact={mobile} />
               </Card>
             )}
 
@@ -507,7 +465,7 @@ export default function NeuronPane() {
                     </Card>
                   </div>
                 </div>
-                <Card title="Historical candlestick"><CandleChart hist={data.historical} compact={mobile} /></Card>
+                <Card title="Historical candlestick"><NeuronChart hist={data.historical} lines={NO_LINES} compact={mobile} /></Card>
               </>
             )}
 
