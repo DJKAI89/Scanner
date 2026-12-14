@@ -32,6 +32,19 @@ function ago(iso) {
   return Math.round(m / 1440) + ' d ago';
 }
 
+function useIsMobile() {
+  const q = '(max-width: 700px)';
+  const [m, setM] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return m;
+}
+const shortDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+
 function Card({ title, right, children, accent = '#4f46e5' }) {
   return (
     <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, overflow: 'hidden', marginBottom: 12, boxShadow: '0 1px 4px rgba(0,0,0,.04)' }}>
@@ -63,11 +76,11 @@ const th = { textAlign: 'right', padding: '8px 10px', fontSize: 10, fontWeight: 
 const td = { textAlign: 'right', padding: '9px 10px', fontSize: 12, fontFamily: 'ui-monospace,Consolas,monospace', whiteSpace: 'nowrap', borderBottom: '1px solid #f1f5f9' };
 
 // ── SVG candlestick chart with optional forecast overlay ──
-function CandleChart({ hist, forecast, lastClose }) {
-  const bars = (hist || []).slice(-60);
+function CandleChart({ hist, forecast, lastClose, compact }) {
+  const bars = (hist || []).slice(compact ? -40 : -60);
   if (!bars.length) return <div style={{ color: '#94a3b8', fontSize: 12 }}>No price history in this forecast.</div>;
   const fc = forecast || [];
-  const W = 720, H = 300, L = 8, R = 56, T = 12, B = 22;
+  const W = compact ? 420 : 720, H = 300, L = 8, R = 52, T = 12, B = 22;
   const n = bars.length + fc.length;
   const step = (W - L - R) / n;
   const x = (i) => L + (i + 0.5) * step;
@@ -120,39 +133,41 @@ function CandleChart({ hist, forecast, lastClose }) {
   );
 }
 
-function ForecastTable({ algo }) {
+function ForecastTable({ algo, compact }) {
   const f = algo.forecast || [];
+  const cp = compact ? { padding: '8px 4px', fontSize: 11 } : {};
+  const cph = compact ? { padding: '6px 4px', fontSize: 9 } : {};
   const mn = (k) => Math.min(...f.map((d) => d[k]));
   const mx = (k) => Math.max(...f.map((d) => d[k]));
   return (
     <Card title={`${algo.name} — 5-Day Forecast`} right={<span style={{ fontSize: 10.5, color: '#4f46e5', fontWeight: 700, fontFamily: 'ui-monospace,Consolas,monospace' }}>RMSE {algo.rmse}</span>}>
       <div style={{ overflowX: 'auto', margin: '-4px -6px' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: compact ? 0 : 520 }}>
           <thead>
             <tr>
-              {['DATE', 'HIGH', 'LOW', 'CLOSE', 'PREV CLOSE', 'SIGNAL'].map((h, i) => <th key={h} style={{ ...th, textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}
+              {(compact ? ['DATE', 'HIGH', 'LOW', 'CLOSE', 'SIGNAL'] : ['DATE', 'HIGH', 'LOW', 'CLOSE', 'PREV CLOSE', 'SIGNAL']).map((h, i) => <th key={h} style={{ ...th, ...cph, textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}
             </tr>
           </thead>
           <tbody>
             {f.map((d) => (
               <tr key={d.date}>
-                <td style={{ ...td, textAlign: 'left' }}>{d.date}</td>
-                <td style={{ ...td, color: UP }}>{num2(d.high)}</td>
-                <td style={{ ...td, color: DN }}>{num2(d.low)}</td>
-                <td style={{ ...td, fontWeight: 800 }}>{num2(d.close)}</td>
-                <td style={{ ...td, color: '#64748b' }}>{num2(d.prev_close)}</td>
-                <td style={td}><SigPill s={d.signal} /></td>
+                <td style={{ ...td, ...cp, textAlign: 'left' }}>{compact ? shortDate(d.date) : d.date}</td>
+                <td style={{ ...td, ...cp, color: UP }}>{num2(d.high)}</td>
+                <td style={{ ...td, ...cp, color: DN }}>{num2(d.low)}</td>
+                <td style={{ ...td, ...cp, fontWeight: 800 }}>{num2(d.close)}</td>
+                {!compact && <td style={{ ...td, color: '#64748b' }}>{num2(d.prev_close)}</td>}
+                <td style={{ ...td, ...cp }}><SigPill s={d.signal} /></td>
               </tr>
             ))}
             {f.length > 0 && ['Min', 'Max'].map((lab) => {
               const fn = lab === 'Min' ? mn : mx;
               return (
                 <tr key={lab} style={{ background: '#f8fafc' }}>
-                  <td style={{ ...td, textAlign: 'left', color: '#64748b' }}>{lab}</td>
-                  <td style={{ ...td, color: UP }}>{num2(fn('high'))}</td>
-                  <td style={{ ...td, color: DN }}>{num2(fn('low'))}</td>
-                  <td style={{ ...td, fontWeight: 700 }}>{num2(fn('close'))}</td>
-                  <td style={td} /><td style={td} />
+                  <td style={{ ...td, ...cp, textAlign: 'left', color: '#64748b' }}>{lab}</td>
+                  <td style={{ ...td, ...cp, color: UP }}>{num2(fn('high'))}</td>
+                  <td style={{ ...td, ...cp, color: DN }}>{num2(fn('low'))}</td>
+                  <td style={{ ...td, ...cp, fontWeight: 700 }}>{num2(fn('close'))}</td>
+                  {!compact && <td style={td} />}<td style={td} />
                 </tr>
               );
             })}
@@ -163,7 +178,9 @@ function ForecastTable({ algo }) {
   );
 }
 
-function CompareCard({ data }) {
+function CompareCard({ data, compact }) {
+  const cp = compact ? { padding: '8px 4px', fontSize: 11 } : {};
+  const cph = compact ? { padding: '6px 4px', fontSize: 9 } : {};
   const c = data.consensus;
   const col = c.label === 'UP' ? UP : c.label === 'DOWN' ? DN : '#d97706';
   return (
@@ -179,18 +196,18 @@ function CompareCard({ data }) {
       </Card>
       <Card title="Algorithm comparison (ranked by RMSE — lower is better)">
         <div style={{ overflowX: 'auto', margin: '-4px -6px' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 460 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: compact ? 0 : 460 }}>
             <thead>
-              <tr>{['MODEL', 'RMSE', 'DAY-5 CLOSE', 'CHANGE', 'DAY-1 SIGNAL'].map((h, i) => <th key={h} style={{ ...th, textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}</tr>
+              <tr>{(compact ? ['MODEL', 'RMSE', 'CHANGE', 'DAY-1'] : ['MODEL', 'RMSE', 'DAY-5 CLOSE', 'CHANGE', 'DAY-1 SIGNAL']).map((h, i) => <th key={h} style={{ ...th, ...cph, textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}</tr>
             </thead>
             <tbody>
               {Object.entries(data.algos).sort((a, b) => a[1].rmse - b[1].rmse).map(([id, a]) => (
                 <tr key={id} style={id === data.best_algo ? { background: '#eef2ff' } : undefined}>
-                  <td style={{ ...td, textAlign: 'left', fontFamily: 'inherit', fontWeight: 700 }}>{a.name}{id === data.best_algo ? ' ★' : ''}</td>
-                  <td style={td}>{a.rmse}</td>
-                  <td style={td}>{num2(a.forecast?.[a.forecast.length - 1]?.close)}</td>
-                  <td style={{ ...td, color: a.exp_change_pct >= 0 ? UP : DN, fontWeight: 700 }}>{sgn(a.exp_change_pct)}</td>
-                  <td style={td}><SigPill s={a.forecast?.[0]?.signal} /></td>
+                  <td style={{ ...td, ...cp, textAlign: 'left', fontFamily: 'inherit', fontWeight: 700 }}>{a.name}{id === data.best_algo ? ' ★' : ''}</td>
+                  <td style={{ ...td, ...cp }}>{compact ? Number(a.rmse).toFixed(4) : a.rmse}</td>
+                  {!compact && <td style={td}>{num2(a.forecast?.[a.forecast.length - 1]?.close)}</td>}
+                  <td style={{ ...td, ...cp, color: a.exp_change_pct >= 0 ? UP : DN, fontWeight: 700 }}>{sgn(a.exp_change_pct)}</td>
+                  <td style={{ ...td, ...cp }}><SigPill s={a.forecast?.[0]?.signal} /></td>
                 </tr>
               ))}
             </tbody>
@@ -298,7 +315,7 @@ export default function NeuronPane() {
         const r = await latestRun(gh, run.startedAt, sym0);
         if (!r) return;
         if (r.status !== 'completed') { setRun((p) => (p ? { ...p, status: r.status, url: r.url } : p)); return; }
-        if (r.conclusion !== 'success') { setRun((p) => (p ? { ...p, status: 'failed', url: r.url } : p)); setError(r.conclusion === 'cancelled' ? 'Forecast run was cancelled. Press Run Forecast to start it again.' : `Forecast run ${r.conclusion}. Open the run log for details.`); return; }
+        if (r.conclusion !== 'success') { setRun((p) => (p ? { ...p, status: 'failed', url: r.url } : p)); setError(r.conclusion === 'cancelled' ? 'Forecast was cancelled. Press Run Forecast to start it again.' : 'Forecast could not be completed. Please try again in a few minutes.'); return; }
         const d = await readForecast(gh, userId, sym0);
         if (d && new Date(d.generated_at).getTime() >= run.startedAt - 120000) { setData(d); setRun(null); setInfo(''); }
       } catch { /* transient — try again next tick */ }
@@ -308,41 +325,66 @@ export default function NeuronPane() {
 
   const a = cur && cur !== 'all' ? data.algos[cur] : null;
   const running = run && run.status !== 'failed';
+  const mobile = useIsMobile();
 
   const input = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 14, fontWeight: 700, background: '#fff', color: '#0f172a' };
+  const analyseBtn = { padding: '10px 16px', borderRadius: 10, border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer', flexShrink: 0 };
+  const runBtn = { padding: '10px', borderRadius: 10, border: 'none', background: running ? '#e2e8f0' : '#16a34a', color: running ? '#94a3b8' : '#fff', fontWeight: 800, fontSize: 13, cursor: running ? 'not-allowed' : 'pointer' };
+  const algoList = data ? ALGOS.filter((x) => x.id === 'all' || data.algos[x.id]) : [];
 
-  return (
-    <div style={{ padding: '12px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-      {/* ── Controls ── */}
-      <div style={{ flex: '0 0 280px', maxWidth: '100%', minWidth: 0 }}>
-        <Card>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 6 }}>NSE Symbol</div>
-          <div style={{ position: 'relative' }}>
-            <input value={sym} onChange={(e) => setSym(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && pick()} placeholder="e.g. SBIN" style={input} autoCapitalize="characters" />
-            {dd.length > 0 && (
-              <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 20, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 8px 20px rgba(0,0,0,.12)', maxHeight: 260, overflowY: 'auto', marginTop: 4 }}>
-                {dd.map((s) => (
-                  <div key={s.key} onClick={() => pick(s.s)} style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12, borderBottom: '1px solid #f1f5f9' }}>
-                    <b>{s.s}</b> <span style={{ color: '#64748b' }}>{s.n}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          {recent.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-              {recent.map((r) => (
-                <button key={r} onClick={() => pick(r)} style={{ border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', borderRadius: 6, padding: '3px 8px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>{r}</button>
+  const searchCard = (
+    <Card>
+      {!mobile && <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 6 }}>NSE Symbol</div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <input value={sym} onChange={(e) => setSym(e.target.value.toUpperCase())} onKeyDown={(e) => e.key === 'Enter' && pick()} placeholder={mobile ? 'Search NSE symbol, e.g. SBIN' : 'e.g. SBIN'} style={input} autoCapitalize="characters" />
+          {dd.length > 0 && (
+            <div style={{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 20, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 8px 20px rgba(0,0,0,.12)', maxHeight: 260, overflowY: 'auto', marginTop: 4 }}>
+              {dd.map((s) => (
+                <div key={s.key} onClick={() => pick(s.s)} style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12, borderBottom: '1px solid #f1f5f9' }}>
+                  <b>{s.s}</b> <span style={{ color: '#64748b' }}>{s.n}</span>
+                </div>
               ))}
             </div>
           )}
-          <button onClick={() => pick()} style={{ width: '100%', marginTop: 12, padding: '10px', borderRadius: 10, border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>Analyse</button>
-        </Card>
+        </div>
+        {mobile && <button onClick={() => pick()} style={analyseBtn}>Analyse</button>}
+      </div>
+      {recent.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: mobile ? 'nowrap' : 'wrap', overflowX: mobile ? 'auto' : 'visible' }}>
+          {recent.map((r) => (
+            <button key={r} onClick={() => pick(r)} style={{ flexShrink: 0, border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', borderRadius: 6, padding: '3px 8px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>{r}</button>
+          ))}
+        </div>
+      )}
+      {!mobile && <button onClick={() => pick()} style={{ ...analyseBtn, width: '100%', marginTop: 12 }}>Analyse</button>}
+    </Card>
+  );
 
-        {data && (
+  // Mobile: algorithms become a single scrolling row of chips instead of five tall cards.
+  const algoChips = data && (
+    <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 8, marginBottom: 6 }}>
+      {algoList.map((x) => {
+        const on = cur === x.id;
+        return (
+          <button key={x.id} onClick={() => setAlgo(x.id)} style={{ flexShrink: 0, padding: '6px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 12, fontWeight: 700, border: `1px solid ${on ? '#4f46e5' : '#cbd5e1'}`, background: on ? '#eef2ff' : '#fff', color: on ? '#3730a3' : '#334155' }}>
+            {x.id === 'all' ? 'Compare all' : x.name}{x.id === data.best_algo ? ' ★' : ''}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div style={{ padding: mobile ? 10 : 12, display: mobile ? 'block' : 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      {/* ── Controls ── */}
+      <div style={mobile ? undefined : { flex: '0 0 280px', maxWidth: '100%', minWidth: 0 }}>
+        {searchCard}
+
+        {!mobile && data && (
           <Card title="Algorithm">
             <div style={{ display: 'grid', gap: 6 }}>
-              {ALGOS.filter((x) => x.id === 'all' || data.algos[x.id]).map((x) => {
+              {algoList.map((x) => {
                 const on = cur === x.id;
                 return (
                   <button key={x.id} onClick={() => setAlgo(x.id)} style={{ textAlign: 'left', padding: '8px 10px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${on ? '#4f46e5' : '#e2e8f0'}`, background: on ? '#eef2ff' : '#fff' }}>
@@ -356,20 +398,20 @@ export default function NeuronPane() {
           </Card>
         )}
 
-        {active && (
+        {!mobile && active && (
           <Card>
-            <button onClick={start} disabled={running || !hasGh(gh)} style={{ width: '100%', padding: '10px', borderRadius: 10, border: 'none', background: running ? '#e2e8f0' : '#16a34a', color: running ? '#94a3b8' : '#fff', fontWeight: 800, fontSize: 13, cursor: running ? 'not-allowed' : 'pointer' }}>
+            <button onClick={start} disabled={running || !hasGh(gh)} style={{ ...runBtn, width: '100%' }}>
               {running ? 'Running…' : data ? '▶ Re-run Forecast' : '▶ Run Forecast'}
             </button>
             <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 8, lineHeight: 1.5 }}>
-              Trains all 4 models on Upstox daily candles in GitHub Actions (several minutes). Keep this page open to see it finish.
+              Trains all 4 models on daily price history (a few minutes). You can leave this page and come back.
             </div>
           </Card>
         )}
       </div>
 
       {/* ── Results ── */}
-      <div style={{ flex: '1 1 380px', minWidth: 0 }}>
+      <div style={mobile ? undefined : { flex: '1 1 380px', minWidth: 0 }}>
         {!active && (
           <Card><div style={{ fontSize: 13, color: '#475569', lineHeight: 1.6 }}>Search a stock to see its 4-model 5-day forecast, market regime and candlestick patterns. If you hold it, your position shows here too.</div></Card>
         )}
@@ -377,7 +419,7 @@ export default function NeuronPane() {
         {active && (
           <>
             <div style={{ marginBottom: 8 }}>
-              <span style={{ fontSize: 19, fontWeight: 900, color: '#0f172a' }}>{data?.name || inst?.n || active}</span>{' '}
+              <span style={{ fontSize: mobile ? 17 : 19, fontWeight: 900, color: '#0f172a' }}>{data?.name || inst?.n || active}</span>{' '}
               <span style={{ fontSize: 13, fontWeight: 700, color: '#64748b', fontFamily: 'ui-monospace,Consolas,monospace' }}>({active})</span>
             </div>
             <HoldingBanner state={hold} symbol={active} />
@@ -385,9 +427,7 @@ export default function NeuronPane() {
         )}
 
         {error && (
-          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>
-            {error} {run?.url && <a href={run.url} target="_blank" rel="noreferrer" style={{ color: '#b91c1c', fontWeight: 700 }}>Open run log</a>}
-          </div>
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>{error}</div>
         )}
         {info && (
           <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>
@@ -396,32 +436,46 @@ export default function NeuronPane() {
         )}
         {running && (
           <div style={{ background: '#eef2ff', border: '1px solid #c7d2fe', color: '#3730a3', borderRadius: 10, padding: '9px 12px', fontSize: 12, marginBottom: 10 }}>
-            ⏳ {run.status === 'in_progress' ? 'Training models…' : 'Waiting for GitHub to start the run…'} {run.url && <a href={run.url} target="_blank" rel="noreferrer" style={{ color: '#3730a3', fontWeight: 700 }}>View run</a>}
+            ⏳ {run.status === 'in_progress' ? 'Training models…' : 'Starting…'} This takes a few minutes.
           </div>
         )}
         {busy && <div style={{ fontSize: 12, color: '#64748b' }}>Loading saved forecast…</div>}
         {active && !busy && !data && !running && !error && (
-          <Card><div style={{ fontSize: 13, color: '#475569' }}>No forecast saved for {active} yet. Press <b>Run Forecast</b> to create one.</div></Card>
+          <Card>
+            <div style={{ fontSize: 13, color: '#475569', marginBottom: mobile ? 10 : 0 }}>
+              No forecast saved for {active} yet.{!mobile && <> Press <b>Run Forecast</b> to create one.</>}
+            </div>
+            {mobile && <button onClick={start} disabled={!hasGh(gh)} style={{ ...runBtn, width: '100%' }}>▶ Run Forecast</button>}
+          </Card>
         )}
 
         {data && (
           <>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, fontSize: 11, color: '#64748b' }}>
-              <span style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', borderRadius: 8, padding: '3px 9px', fontWeight: 700 }}>Forecast {ago(data.generated_at)}</span>
-              <span>Last close {inr(data.last_close)} on {data.last_date} · {data.data_source}</span>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <div style={{ minWidth: 0, fontSize: 11, color: '#64748b' }}>
+                <span style={{ display: 'inline-block', background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', borderRadius: 8, padding: '3px 9px', fontWeight: 700 }}>Forecast {ago(data.generated_at)}</span>
+                <div style={{ marginTop: 4 }}>Last close {inr(data.last_close)} on {data.last_date}</div>
+              </div>
+              {mobile && (
+                <button onClick={start} disabled={running || !hasGh(gh)} style={{ flexShrink: 0, padding: '7px 12px', borderRadius: 8, border: `1px solid ${running ? '#e2e8f0' : '#16a34a'}`, background: '#fff', color: running ? '#94a3b8' : '#16a34a', fontWeight: 800, fontSize: 12, cursor: running ? 'not-allowed' : 'pointer' }}>
+                  {running ? 'Running…' : '↻ Re-run'}
+                </button>
+              )}
             </div>
 
-            <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #e2e8f0', marginBottom: 12 }}>
-              {[['forecast', 'Forecast'], ['chart', 'Chart'], ['regime', 'Regime & Patterns']].map(([id, label]) => (
-                <button key={id} onClick={() => setTab(id)} style={{ background: 'none', border: 'none', borderBottom: `2px solid ${tab === id ? '#4f46e5' : 'transparent'}`, padding: '8px 12px', fontSize: 12.5, fontWeight: tab === id ? 800 : 600, color: tab === id ? '#0f172a' : '#64748b', cursor: 'pointer' }}>{label}</button>
+            <div style={{ display: 'flex', gap: 2, borderBottom: '1px solid #e2e8f0', marginBottom: 10, overflowX: 'auto' }}>
+              {[['forecast', 'Forecast'], ['chart', 'Chart'], ['regime', mobile ? 'Regime' : 'Regime & Patterns']].map(([id, label]) => (
+                <button key={id} onClick={() => setTab(id)} style={{ flex: mobile ? 1 : 'none', background: 'none', border: 'none', borderBottom: `2px solid ${tab === id ? '#4f46e5' : 'transparent'}`, padding: '8px 12px', fontSize: 12.5, fontWeight: tab === id ? 800 : 600, color: tab === id ? '#0f172a' : '#64748b', cursor: 'pointer', whiteSpace: 'nowrap' }}>{label}</button>
               ))}
             </div>
 
-            {tab === 'forecast' && (a ? <ForecastTable algo={a} /> : <CompareCard data={data} />)}
+            {mobile && tab !== 'regime' && algoChips}
+
+            {tab === 'forecast' && (a ? <ForecastTable algo={a} compact={mobile} /> : <CompareCard data={data} compact={mobile} />)}
 
             {tab === 'chart' && (
               <Card title="Candlestick + Forecast" right={a && <span style={{ fontSize: 10.5, color: '#4f46e5', fontWeight: 700 }}>- - {a.name}</span>}>
-                <CandleChart hist={data.historical} forecast={a?.forecast || data.algos[data.best_algo]?.forecast} lastClose={data.last_close} />
+                <CandleChart hist={data.historical} forecast={a?.forecast || data.algos[data.best_algo]?.forecast} lastClose={data.last_close} compact={mobile} />
               </Card>
             )}
 
@@ -453,7 +507,7 @@ export default function NeuronPane() {
                     </Card>
                   </div>
                 </div>
-                <Card title="Historical candlestick"><CandleChart hist={data.historical} /></Card>
+                <Card title="Historical candlestick"><CandleChart hist={data.historical} compact={mobile} /></Card>
               </>
             )}
 
