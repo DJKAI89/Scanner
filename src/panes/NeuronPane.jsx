@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import LiveChart from '../components/LiveChart';
+import { computeLevels, RULES } from '../utils/neuronLevels';
 import {
   hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
@@ -165,6 +166,49 @@ function CompareCard({ data, compact }) {
   );
 }
 
+function LevelsCard({ L }) {
+  const accent = L.valid ? '#16a34a' : '#b91c1c';
+  const fails = L.checks.filter((c) => !c.pass).length;
+  const stat = (label, value, sub, color) => (
+    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '8px 10px', minWidth: 0 }}>
+      <div style={{ fontSize: 9.5, fontWeight: 700, color: '#64748b', letterSpacing: 0.5 }}>{label}</div>
+      <div style={{ fontSize: 15, fontWeight: 900, color: color || '#0f172a', fontFamily: 'ui-monospace,Consolas,monospace' }}>{value}</div>
+      {sub && <div style={{ fontSize: 10, color: '#64748b' }}>{sub}</div>}
+    </div>
+  );
+  return (
+    <Card
+      title="Trade levels (indicative)"
+      accent={accent}
+      right={<span style={{ background: L.valid ? '#dcfce7' : '#fee2e2', color: accent, borderRadius: 999, padding: '2px 10px', fontSize: 10.5, fontWeight: 800 }}>{L.valid ? 'BUY SETUP' : 'NO TRADE'}</span>}
+    >
+      {!L.valid && (
+        <div style={{ fontSize: 12, color: '#475569', marginBottom: 10 }}>
+          {fails} of {L.checks.length} checks not met, so this is not a buy setup. The levels below are for reference only.
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: 8, marginBottom: 10 }}>
+        {stat('ENTRY', inr(L.entry), 'last close')}
+        {stat('TARGET', inr(L.target), sgn(L.rewardPct), UP)}
+        {stat('STOP-LOSS', inr(L.stop), sgn(-L.riskPct), DN)}
+        {stat('REWARD : RISK', `1 : ${L.rr.toFixed(1)}`, `risk ₹${num2(L.risk)}/share`)}
+      </div>
+      <div style={{ display: 'grid', gap: 5 }}>
+        {L.checks.map((c) => (
+          <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 11.5, color: '#334155' }}>
+            <b style={{ color: c.pass ? UP : DN, width: 14, flexShrink: 0 }}>{c.pass ? '✓' : '✗'}</b>
+            <span style={{ flex: 1, minWidth: 0 }}>{c.label}</span>
+            <span style={{ color: '#64748b', fontFamily: 'ui-monospace,Consolas,monospace', fontSize: 11, whiteSpace: 'nowrap' }}>{c.detail}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 10, lineHeight: 1.5 }}>
+        Target = highest forecast High in the next 5 days ({L.algoName}). Stop-loss = entry − {RULES.atrMult} × ATR({RULES.atrPeriod}) = ₹{num2(L.atr)} average daily range. Experimental, not investment advice.
+      </div>
+    </Card>
+  );
+}
+
 function HoldingBanner({ state, symbol }) {
   if (state.loading) return <div style={{ fontSize: 11, color: '#64748b', marginBottom: 10 }}>Checking your holdings…</div>;
   if (state.error) return <div style={{ fontSize: 11, color: '#b45309', marginBottom: 10 }}>Could not check holdings: {state.error}</div>;
@@ -283,6 +327,7 @@ export default function NeuronPane() {
     if (a) return [{ id: cur, name: a.name, color: ALGO_COLOR[cur] || '#4f46e5', rows: a.forecast || [], markers: true, band: true }];
     return Object.entries(data.algos).map(([id, v]) => ({ id, name: v.name, color: ALGO_COLOR[id] || '#4f46e5', rows: v.forecast || [], markers: id === data.best_algo }));
   }, [data, cur]); // eslint-disable-line
+  const levels = useMemo(() => computeLevels(data, cur), [data, cur]);
   const seed = useMemo(() => (data?.historical || []).map((h) => [Date.parse(h.date + 'T00:00:00+05:30'), h.open ?? h.close, h.high, h.low, h.close, h.volume || 0]), [data]);
 
   const input = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 14, fontWeight: 700, background: '#fff', color: '#0f172a' };
@@ -429,11 +474,16 @@ export default function NeuronPane() {
 
             {mobile && tab !== 'regime' && algoChips}
 
-            {tab === 'forecast' && (a ? <ForecastTable algo={a} compact={mobile} /> : <CompareCard data={data} compact={mobile} />)}
+            {tab === 'forecast' && (
+              <>
+                {levels && <LevelsCard L={levels} />}
+                {a ? <ForecastTable algo={a} compact={mobile} /> : <CompareCard data={data} compact={mobile} />}
+              </>
+            )}
 
             {tab === 'chart' && (
               <Card title="Candlestick + Forecast" right={a ? <span style={{ fontSize: 10.5, color: ALGO_COLOR[cur] || '#4f46e5', fontWeight: 700 }}>- - {a.name}</span> : <span style={{ fontSize: 10.5, color: '#64748b' }}>all models</span>}>
-                <LiveChart instrKey={inst?.key || ''} candles={seed} symbol={active} forecast={chartLines} />
+                <LiveChart clean instrKey={inst?.key || ''} candles={seed} symbol={active} forecast={chartLines} entry={levels?.valid ? levels.entry : 0} target={levels?.valid ? levels.target : 0} sl={levels?.valid ? levels.stop : 0} />
               </Card>
             )}
 
@@ -465,7 +515,7 @@ export default function NeuronPane() {
                     </Card>
                   </div>
                 </div>
-                <Card title="Price chart"><LiveChart instrKey={inst?.key || ''} candles={seed} symbol={active} /></Card>
+                <Card title="Price chart"><LiveChart clean instrKey={inst?.key || ''} candles={seed} symbol={active} /></Card>
               </>
             )}
 
