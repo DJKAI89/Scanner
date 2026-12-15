@@ -139,6 +139,105 @@ def save_day(uid, date, symbol, forecast):
     return f"{folder}/{date}.json"
 
 
+# ── Accuracy ledger ───────────────────────────────────────────────────────────
+# Every forecast is stored compactly in neuron-forecasts/<uid>/track/<SYMBOL>.json. Once 5 real trading
+# days have passed it is scored against the actual Upstox candles, so the page can show a track record:
+# direction hit-rate, average error vs a "no change" guess, and whether the target / stop-loss levels worked.
+ATR_PERIOD, ATR_MULT, KEEP_RECORDS = 14, 1.5, 120
+
+
+def atr_of(bars, period=ATR_PERIOD):
+    """Wilder ATR over [(date, o, h, l, c)] ascending — same formula as src/utils/neuronLevels.js."""
+    if len(bars) < period + 1:
+        return None
+    tr = [max(b[2] - b[3], abs(b[2] - p[4]), abs(b[3] - p[4])) for p, b in zip(bars, bars[1:])]
+    a = sum(tr[:period]) / period
+    for x in tr[period:]:
+        a = (a * (period - 1) + x) / period
+    return a
+
+
+def make_record(out, bars):
+    last = out["last_date"]
+    upto = [b for b in bars if b[0] <= last]
+    algos = {}
+    for aid, v in out["algos"].items():
+        fc = v.get("forecast") or []
+        if len(fc) >= 5:
+            algos[aid] = {"c": [round(f["close"], 2) for f in fc[:5]], "h": [round(f["high"], 2) for f in fc[:5]],
+                          "s": (fc[0].get("signal") or {}).get("label")}
+    return {"last_date": last, "made": out["generated_at"][:10], "last_close": out["last_close"],
+            "atr": atr_of(upto), "best": out["best_algo"], "regime": (out.get("regime") or {}).get("regime"),
+            "consensus": {"up": out["consensus"]["up"], "total": out["consensus"]["total"]},
+            "algos": algos, "eval": None}
+
+
+def evaluate(rec, bars):
+    """Score one record once 5 trading days after rec['last_date'] exist; None while still pending."""
+    nxt = [b for b in bars if b[0] > rec["last_date"]][:5]
+    if len(nxt) < 5 or not rec["algos"]:
+        return None
+    c0 = rec["last_close"]
+    act = [b[4] for b in nxt]
+    per = {}
+    for aid, f in rec["algos"].items():
+        per[aid] = {"dir1": (f["c"][0] > c0) == (act[0] > c0), "dir5": (f["c"][4] > c0) == (act[4] > c0),
+                    "mape": sum(abs(fc - a) / a for fc, a in zip(f["c"], act)) / 5 * 100}
+    best = rec["algos"].get(rec["best"]) or next(iter(rec["algos"].values()))
+    target = max(best["h"])
+    stop = c0 - ATR_MULT * rec["atr"] if rec.get("atr") else None
+    outcome = "none"
+    for b in nxt:                       # same-day target + stop counts as a stop (conservative)
+        if stop is not None and b[3] <= stop:
+            outcome = "stop"; break
+        if b[2] >= target:
+            outcome = "target"; break
+    return {"actual": [round(x, 2) for x in act], "chg5": round((act[4] - c0) / c0 * 100, 2),
+            "up5": act[4] > c0, "per": per, "outcome": outcome, "tgt": round(target, 2),
+            "stp": round(stop, 2) if stop is not None else None,
+            "naive_mape": sum(abs(c0 - a) / a for a in act) / 5 * 100}
+
+
+def summarize(records):
+    ev = [r for r in records if r.get("eval")]
+    pend = len(records) - len(ev)
+    if not ev:
+        return {"n": 0, "pending": pend}
+    ids = sorted({a for r in ev for a in r["eval"]["per"]})
+    cons = [r for r in ev if r["consensus"]["up"] * 2 > r["consensus"]["total"]]
+    return {
+        "n": len(ev), "pending": pend, "since": ev[0]["last_date"], "until": ev[-1]["last_date"],
+        "direction": {a: {"hits": sum(1 for r in ev if r["eval"]["per"].get(a, {}).get("dir5")),
+                          "n": sum(1 for r in ev if a in r["eval"]["per"])} for a in ids},
+        "mape": {a: round(sum(r["eval"]["per"][a]["mape"] for r in ev if a in r["eval"]["per"]) /
+                          max(1, sum(1 for r in ev if a in r["eval"]["per"])), 3) for a in ids},
+        "naive_mape": round(sum(r["eval"]["naive_mape"] for r in ev) / len(ev), 3),
+        "rose": sum(1 for r in ev if r["eval"]["up5"]),
+        "consensus_up": {"calls": len(cons), "rose": sum(1 for r in cons if r["eval"]["up5"])},
+        "levels": {k: sum(1 for r in ev if r["eval"]["outcome"] == k) for k in ("target", "stop", "none")},
+    }
+
+
+def update_track(uid, symbol, out, bars):
+    """Add this forecast to the ledger, score every record that is now old enough, return the summary."""
+    holder = {}
+
+    def mutate(doc):
+        recs = [r for r in doc.get("records", []) if r.get("last_date") != out["last_date"]]
+        recs.append(make_record(out, bars))
+        recs.sort(key=lambda r: r["last_date"])
+        for r in recs:
+            if not r.get("eval"):
+                r["eval"] = evaluate(r, bars)
+        recs = recs[-KEEP_RECORDS:]
+        holder["summary"] = summarize(recs)
+        doc.update({"symbol": symbol, "records": recs, "lastUpdated": datetime.now(IST).isoformat(timespec="seconds")})
+        return doc
+
+    _rmw(f"neuron-forecasts/{uid}/track/{symbol}.json", mutate, f"SCANNER neuron track · {uid} · {symbol}")
+    return holder["summary"]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbol", required=True)
@@ -214,6 +313,12 @@ def main():
         "insight": analysis["insight"],
         "historical": analysis["historical"],
     })
+    if not a.out:  # real run: update the accuracy ledger first so its summary is saved with the forecast
+        try:
+            bars = [(c[0][:10], c[1], c[2], c[3], c[4]) for c in sorted(candles, key=lambda c: c[0])]
+            out["track"] = clean(update_track(uid, symbol, out, bars))
+        except Exception as e:  # accuracy is a bonus — never lose the forecast over it
+            log(f"track record skipped: {e}")
     payload = json.dumps(out, separators=(",", ":")).encode()
     if a.out:
         open(a.out, "wb").write(payload)

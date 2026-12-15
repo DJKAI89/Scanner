@@ -12,3 +12,4 @@ matplotlib
 # imported (never called) by NSE-Neuron's models/__init__.py
 yfinance
 seaborn
+keras==3.4.1   # must match tensorflow-cpu 2.17 (newer Keras cannot save models with numpy<2)
