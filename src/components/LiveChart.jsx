@@ -151,6 +151,7 @@ export default function LiveChart({
   style  = {},
   livePrice = null,    // fallback price when own live feed has no tick yet
   liveChgPct = null,   // fallback change % when own feed has no tick yet
+  clean = false,       // Neuron page: no EMA / SuperTrend / timeframe pills — just candles, volume, forecast
   forecast = null,     // optional: [{ id, name, color, rows:[{date,close,high,low,signal}], markers?, band? }] — drawn on the 1D view
 }) {
   const { token, marketStatus } = useApp();
@@ -287,9 +288,10 @@ export default function LiveChart({
 
   // ── Indicators on the FULL series ─────────────────────────────
   const ind = useMemo(() => {
+    if (clean) return { e9: [], e21: [], e50: [], e200: [], st: [] };
     const closes = merged.map(c => c[4]);
     return { e9: ema(closes, 9), e21: ema(closes, 21), e50: ema(closes, 50), e200: ema(closes, 200), st: supertrend(merged) };
-  }, [merged]);
+  }, [merged, clean]);
 
   const isIntra = intervalMeta.isIntra;
   const ltp = price || merged[merged.length - 1]?.[4] || 0;
@@ -319,7 +321,7 @@ export default function LiveChart({
     const chart = createChart(el, {
       width: Math.max(el.clientWidth, 200),
       height: chartH,
-      layout: { background: { type: ColorType.Solid, color: '#ffffff' }, textColor: '#475569', fontSize: 11 },
+      layout: { background: { type: ColorType.Solid, color: '#ffffff' }, textColor: '#475569', fontSize: 11, attributionLogo: false },
       grid: { vertLines: { color: '#f1f5f9' }, horzLines: { color: '#f1f5f9' } },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#e2e8f0', scaleMargins: { top: 0.06, bottom: 0.22 } },
@@ -396,20 +398,22 @@ export default function LiveChart({
     if (incremental) {
       for (let j = pn - 1; j < n; j++) {
         S.candle.update(b.candles[j]); S.vol.update(b.vols[j]);
-        S.e9.update(b.e9[j]); S.e21.update(b.e21[j]); S.e50.update(b.e50[j]); S.e200.update(b.e200[j]);
-        S.bull.update(b.bull[j]); S.bear.update(b.bear[j]);
+        if (!clean) {
+          S.e9.update(b.e9[j]); S.e21.update(b.e21[j]); S.e50.update(b.e50[j]); S.e200.update(b.e200[j]);
+          S.bull.update(b.bull[j]); S.bear.update(b.bear[j]);
+        }
       }
     } else {
       const keep = ap.key === key ? chart.timeScale().getVisibleLogicalRange() : null;
       S.candle.setData(b.candles); S.vol.setData(b.vols);
-      S.e9.setData(b.e9); S.e21.setData(b.e21); S.e50.setData(b.e50); S.e200.setData(b.e200);
-      S.bull.setData(b.bull); S.bear.setData(b.bear);
+      S.e9.setData(clean ? [] : b.e9); S.e21.setData(clean ? [] : b.e21); S.e50.setData(clean ? [] : b.e50); S.e200.setData(clean ? [] : b.e200);
+      S.bull.setData(clean ? [] : b.bull); S.bear.setData(clean ? [] : b.bear);
       if (keep) chart.timeScale().setVisibleLogicalRange(keep);
       else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 60), to: n + 3 + (selInterval === 'day' && forecast ? (forecast[0]?.rows?.length || 0) : 0) });
     }
     appliedRef.current = { key, times: b.times };
     if (legendRef.current) legendRef.current.innerHTML = legendHtml(lastRowRef.current, isIntra);
-  }, [merged, ind, isIntra, instrKey, selInterval]);
+  }, [merged, ind, isIntra, instrKey, selInterval, clean]);
 
   // Target / Entry / Stop-loss price lines
   useEffect(() => {
@@ -471,7 +475,7 @@ export default function LiveChart({
       </div>
 
       {/* Interval pills + view controls */}
-      <div style={{ display:'flex', gap:4, marginBottom:8, alignItems:'center' }}>
+      {!clean && <div style={{ display:'flex', gap:4, marginBottom:8, alignItems:'center' }}>
         <div style={{ display:'flex', gap:4, overflowX:'auto', flex:1, minWidth:0 }}>
           {INTERVALS.map(({ key, label }) => (
             <button key={key} onClick={() => setSelInterval(key)}
@@ -487,7 +491,7 @@ export default function LiveChart({
             <button onClick={() => chartRef.current?.timeScale().fitContent()} style={ctrlBtn}>Fit</button>
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Chart */}
       <div style={{ position:'relative' }}>
@@ -507,10 +511,10 @@ export default function LiveChart({
       {/* Legend: indicators + trade levels (levels far from the price are off-screen on the chart, so always list them here) */}
       {showChart && (
         <div style={{ display:'flex', flexWrap:'wrap', gap:'4px 10px', marginTop:6, fontSize:10, fontWeight:700, padding:'0 2px', alignItems:'center' }}>
-          {[['#0d9488','EMA 9'],['#0ea5e9','21'],['#2563eb','50'],['#9333ea','200']].map(([c, l]) => (
+          {!clean && [['#0d9488','EMA 9'],['#0ea5e9','21'],['#2563eb','50'],['#9333ea','200']].map(([c, l]) => (
             <span key={l} style={{ color:c, display:'inline-flex', alignItems:'center', gap:3 }}><i style={{ width:12, height:0, borderTop:`2px solid ${c}`, display:'inline-block' }} />{l}</span>
           ))}
-          <span style={{ color:'#16a34a' }}>▬ <span style={{ color:'#ef4444' }}>▬</span> SuperTrend</span>
+          {!clean && <span style={{ color:'#16a34a' }}>▬ <span style={{ color:'#ef4444' }}>▬</span> SuperTrend</span>}
           {showForecast && forecast.length > 1 && forecast.map(l => (
             <span key={l.id} style={{ color:'#475569', display:'inline-flex', alignItems:'center', gap:3 }}><i style={{ width:12, height:0, borderTop:`2px dashed ${l.color}`, display:'inline-block' }} />{l.name}</span>
           ))}
@@ -520,9 +524,14 @@ export default function LiveChart({
           {sl > 0 && <span style={{ color:'#ef4444' }}>SL ₹{fmtP(sl)}</span>}
         </div>
       )}
+      <div style={{ marginTop: 4, fontSize: 9, color: '#94a3b8', padding: '0 2px' }}>
+        {ATTRIBUTION} · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" style={{ color: '#94a3b8' }}>https://www.tradingview.com/</a>
+      </div>
     </div>
   );
 }
+
+const ATTRIBUTION = 'TradingView Lightweight Charts™ Copyright (с) 2024 TradingView, Inc.';
 
 const ctrlBtn = {
   padding:'3px 9px', fontSize:10, fontWeight:700, borderRadius:6,
