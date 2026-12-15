@@ -48,6 +48,15 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/neutron/requirements.txt
       - run: pip install -r scripts/neutron/requirements.txt
+      # Trained models are kept between runs (per stock): unchanged data reuses them as they are, a few new
+      # days only fine-tunes them, and anything older than 30 days / 10 new days is retrained from scratch.
+      - name: Restore saved models for this stock
+        uses: actions/cache@v4
+        with:
+          path: scripts/neutron/saved_models
+          key: neuron-models-${{ inputs.symbol }}-${{ github.run_id }}
+          restore-keys: |
+            neuron-models-${{ inputs.symbol }}-
       - run: python scripts/neutron/run_forecast.py --symbol "$SYMBOL" --key "$INSTRUMENT_KEY" --name "$COMPANY" --user "$USER_ID"
         env:
           SYMBOL: ${{ inputs.symbol }}
