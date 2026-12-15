@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import LiveChart from '../components/LiveChart';
 import { computeLevels, RULES } from '../utils/neuronLevels';
+import { trackView } from '../utils/neuronTrack';
 import {
   hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
@@ -209,6 +210,67 @@ function LevelsCard({ L }) {
   );
 }
 
+function TrackCard({ T }) {
+  if (!T) return null;
+  if (!T.n) {
+    return (
+      <Card title="Track record" accent="#0ea5e9">
+        <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.6 }}>
+          Every forecast you run is checked against the real prices 5 trading days later. {T.pending ? `${T.pending} forecast${T.pending > 1 ? 's are' : ' is'} waiting for ${T.pending > 1 ? 'their' : 'its'} 5 days.` : 'Nothing to check yet.'}
+        </div>
+      </Card>
+    );
+  }
+  const best = T.best;
+  return (
+    <Card title="Track record — how accurate has it been?" accent="#0ea5e9" right={<span style={{ fontSize: 10.5, color: '#64748b', fontWeight: 700 }}>{T.n} checked</span>}>
+      {T.small && (
+        <div style={{ background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', borderRadius: 8, padding: '6px 10px', fontSize: 11.5, marginBottom: 10 }}>
+          Only {T.n} forecast{T.n > 1 ? 's' : ''} checked so far — too few to draw conclusions. Treat this as a first look.
+        </div>
+      )}
+      <div style={{ overflowX: 'auto', margin: '-4px -6px 8px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>{['MODEL', 'DIRECTION RIGHT', 'AVG 5-DAY ERROR'].map((h, i) => <th key={h} style={{ ...th, textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {T.rows.map((r) => (
+              <tr key={r.id}>
+                <td style={{ ...td, textAlign: 'left', fontFamily: 'inherit', fontWeight: 700 }}>{r.name}</td>
+                <td style={td}>{r.hits}/{r.n} ({r.pct}%)</td>
+                <td style={td}>{Number(r.mape).toFixed(2)}%</td>
+              </tr>
+            ))}
+            <tr style={{ background: '#f8fafc' }}>
+              <td style={{ ...td, textAlign: 'left', fontFamily: 'inherit', color: '#64748b' }}>Stock actually rose</td>
+              <td style={td}>{T.basePct}% of the time</td>
+              <td style={{ ...td, color: '#64748b' }}>{Number(T.naive).toFixed(2)}% if you guess "no change"</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: 'grid', gap: 5, fontSize: 11.5, color: '#334155', lineHeight: 1.5 }}>
+        {best && (
+          <div>
+            <b style={{ color: T.beatsNaive ? UP : DN }}>{T.beatsNaive ? '✓' : '✗'}</b>{' '}
+            Closest model ({best.name}) was off by {Number(best.mape).toFixed(2)}% on average — {T.beatsNaive ? 'better than' : 'no better than'} guessing that the price stays put ({Number(T.naive).toFixed(2)}%).
+          </div>
+        )}
+        {T.consensus.calls > 0 && (
+          <div>When at least 3 of 4 models said UP, the price rose in {T.consensus.rose} of {T.consensus.calls} cases ({T.consensus.pct}%).</div>
+        )}
+        <div>
+          Using the target and stop-loss levels above: target reached in {T.levels.target} of {T.levels.n}, stop-loss hit in {T.levels.stop} of {T.levels.n}, neither within 5 days in {T.levels.none} of {T.levels.n}.
+        </div>
+      </div>
+      <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 8, lineHeight: 1.5 }}>
+        Based on forecasts run for this stock between {T.since} and {T.until}{T.pending ? `, plus ${T.pending} still waiting for their 5 days` : ''}. A day where target and stop-loss are both touched counts as a stop-loss. Past accuracy does not guarantee future results.
+      </div>
+    </Card>
+  );
+}
+
 function HoldingBanner({ state, symbol }) {
   if (state.loading) return <div style={{ fontSize: 11, color: '#64748b', marginBottom: 10 }}>Checking your holdings…</div>;
   if (state.error) return <div style={{ fontSize: 11, color: '#b45309', marginBottom: 10 }}>Could not check holdings: {state.error}</div>;
@@ -328,6 +390,7 @@ export default function NeuronPane() {
     return Object.entries(data.algos).map(([id, v]) => ({ id, name: v.name, color: ALGO_COLOR[id] || '#4f46e5', rows: v.forecast || [], markers: id === data.best_algo }));
   }, [data, cur]); // eslint-disable-line
   const levels = useMemo(() => computeLevels(data, cur), [data, cur]);
+  const track = useMemo(() => trackView(data?.track, Object.fromEntries(Object.entries(data?.algos || {}).map(([k, v]) => [k, v.name]))), [data]);
   const seed = useMemo(() => (data?.historical || []).map((h) => [Date.parse(h.date + 'T00:00:00+05:30'), h.open ?? h.close, h.high, h.low, h.close, h.volume || 0]), [data]);
 
   const input = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 10, fontSize: 14, fontWeight: 700, background: '#fff', color: '#0f172a' };
@@ -477,6 +540,7 @@ export default function NeuronPane() {
             {tab === 'forecast' && (
               <>
                 {levels && <LevelsCard L={levels} />}
+                {track && <TrackCard T={track} />}
                 {a ? <ForecastTable algo={a} compact={mobile} /> : <CompareCard data={data} compact={mobile} />}
               </>
             )}
