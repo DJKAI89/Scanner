@@ -70,6 +70,9 @@ export const TABS = [
   { id: 'log',       icon: '📋', label: 'Signal Log',    pageLabel: '📋 Signal Log'  },
   { id: 'analysis',  icon: '📊', label: 'Performance',      pageLabel: '📊 Performance'    },
   { id: 'heatmap',   icon: '🌡', label: 'Market Heatmap',  pageLabel: '🌡 Market Heatmap' },
+  { id: 'smartchart', icon: '🧩', label: 'Smart Chart',   pageLabel: '🧩 Smart Chart'   },
+  { id: 'sectormap',  icon: '🫧', label: 'Sector Map',    pageLabel: '🫧 Sector Map'    },
+  { id: 'smartmoney', icon: '💹', label: 'Smart Money',   pageLabel: '💹 Smart Money'   },
   { id: 'settings',  icon: '⚙',  label: 'Settings',      pageLabel: '⚙ Settings'    },
 ];
 
