@@ -58,3 +58,33 @@ test('research score uses only available parts and stays 0-100', () => {
   assert.equal(researchScore({}).total, null);
   assert.equal(incomeSeries(income).profit.length, 2);
 });
+
+import { prevFromQuote, liveChg, bucketStart, applyTick, dailyFromIntraday, retWithLive } from '../src/smart/live.js';
+test('prev close comes from net_change, not ohlc.close (which equals LTP intraday)', () => {
+  assert.equal(prevFromQuote({ last_price: 1244, net_change: 4, ohlc: { close: 1244 } }), 1240);
+  assert.equal(prevFromQuote({ last_price: 100, ohlc: { close: 98 } }), 98);
+  assert.equal(prevFromQuote({ last_price: 100, ohlc: { close: 100 } }), 0);
+});
+test('liveChg prefers the tick cp and returns null (not 0) when unknown', () => {
+  assert.equal(liveChg({ ltp: 100, prev: 0 }, null).chg, null);
+  assert.ok(Math.abs(liveChg({ ltp: 100, prev: 99 }, { ltp: 110, cp: 100 }).chg - 10) < 1e-9);
+});
+test('bucketStart aligns to 09:15 IST sessions and IST days', () => {
+  const t = Date.UTC(2026, 11, 18, 7, 41, 30) / 1000;            // 13:11:30 IST
+  assert.equal(new Date(bucketStart(t, '5m') * 1000).toISOString(), '2026-12-18T07:40:00.000Z');
+  assert.equal(new Date(bucketStart(t, '1H') * 1000).toISOString(), '2026-12-18T06:45:00.000Z');   // 12:15 IST = 09:15 + 3h
+  assert.equal(new Date(bucketStart(t, 'D') * 1000).toISOString(), '2026-12-17T18:30:00.000Z');    // 00:00 IST
+});
+test('applyTick updates the open candle and opens a new one', () => {
+  const t0 = Date.UTC(2026, 11, 18, 7, 40, 0) / 1000;
+  const bars = [{ t: t0, o: 10, h: 11, l: 9, c: 10, v: 5 }];
+  const a = applyTick(bars, 12, t0 + 30, '5m'); assert.equal(a.isNew, false); assert.equal(a.bar.h, 12); assert.equal(a.bar.o, 10);
+  const b = applyTick(bars, 8, t0 + 330, '5m'); assert.equal(b.isNew, true); assert.equal(b.bar.o, 8);
+});
+test('dailyFromIntraday and retWithLive', () => {
+  const t0 = Date.UTC(2026, 11, 18, 3, 45, 0) / 1000;
+  const d = dailyFromIntraday([{ t: t0, o: 1, h: 3, l: 1, c: 2, v: 1 }, { t: t0 + 300, o: 2, h: 4, l: 2, c: 3, v: 2 }]);
+  assert.deepEqual([d.o, d.h, d.l, d.c, d.v], [1, 4, 1, 3, 3]);
+  const bars = Array.from({ length: 10 }, (_, i) => ({ t: t0 - (10 - i) * 86400, c: 100 + i, o: 0, h: 0, l: 0, v: 0 }));
+  assert.ok(Math.abs(retWithLive(bars, 5, 120, t0) - ((120 / 105 - 1) * 100)) < 1e-9);
+});
