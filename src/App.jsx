@@ -19,6 +19,9 @@ const AnalysisPane = lazy(() => import('./panes/AnalysisPane'));
 const NeuronPane = lazy(() => import('./panes/NeuronPane'));
 const HeatmapPane = lazy(() => import('./panes/HeatmapPane'));
 const SettingsPane = lazy(() => import('./panes/SettingsPane'));
+const SmartChartPane = lazy(() => import('./panes/SmartChartPane'));
+const SectorMapPane = lazy(() => import('./panes/SectorMapPane'));
+const SmartMoneyPane = lazy(() => import('./panes/SmartMoneyPane'));
 
 // ── Pane registry ──
 const PANES = {
@@ -32,6 +35,9 @@ const PANES = {
   neuron: NeuronPane,
   heatmap: HeatmapPane,
   settings: SettingsPane,
+  smartchart: SmartChartPane,
+  sectormap: SectorMapPane,
+  smartmoney: SmartMoneyPane,
 };
 
 function PaneFallback() {
