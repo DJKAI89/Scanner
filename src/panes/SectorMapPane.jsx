@@ -1,22 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { fetchQ, resolveAccessToken } from '../services/api';
-import { loadBasePrices } from '../services/heatmapService';
-import { loadBars, pool } from '../smart/smartData';
+import { resolveAccessToken } from '../services/api';
+import { useMarketFeed } from '../hooks/useMarketFeed';
+import { loadBars, loadQuotes, pool } from '../smart/smartData';
+import { liveChg, retWithLive } from '../smart/live';
 import '../smart/smart.css';
 
 const HZ = [['today', 'Today', 0], ['1w', '1 week', 5], ['1m', '1 month', 21], ['3m', '3 months', 63]];
 const NIFTY = 'NSE_INDEX|Nifty 50';
-const retOver = (bars, n) => (bars && bars.length > n ? (bars[bars.length - 1].c / bars[bars.length - 1 - n].c - 1) * 100 : null);
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
 export default function SectorMapPane() {
-  const { token, stocks, onTokenExpired, lg, setActiveTab, setPendingLookupSymbol } = useApp();
+  const { token, stocks, onTokenExpired, setActiveTab, setPendingLookupSymbol, marketStatus } = useApp();
   const accessToken = resolveAccessToken(token);
   const [hz, setHz] = useState('today');
   const [sel, setSel] = useState(null);
-  const [today, setToday] = useState({}); // key -> chg %
-  const [nifty, setNifty] = useState({ today: null });
+  const [quotes, setQuotes] = useState({}); // key -> { ltp, prev } from REST (base values; live ticks override)
   const [hist, setHist] = useState({});   // key -> daily bars (loaded progressively)
   const [prog, setProg] = useState(null);
   const [err, setErr] = useState('');
@@ -26,23 +25,22 @@ export default function SectorMapPane() {
   const universe = useMemo(() => stocks.filter((s) => s.key && s.sec), [stocks]);
   const fo = useMemo(() => universe.filter((s) => s.fo), [universe]);
 
-  // today: one batched quote load (cheap), refreshed every minute
+  // live ticks for every stock + Nifty (the app's shared WebSocket; falls back to polling)
+  const feedKeys = useMemo(() => [NIFTY, ...universe.map((s) => s.key)], [universe]);
+  const { lastPrices, connected } = useMarketFeed(accessToken, feedKeys, feedKeys.length > 1, { pollFallback: true, mode: 'ltpc' });
+
+  // base values: batched REST quotes (previous close from net_change), refreshed every 2 minutes as a fallback
   const loadToday = useCallback(async () => {
     if (!accessToken || !universe.length) return;
     try {
-      const { results } = await loadBasePrices({ accessToken, allKeys: universe.map((s) => s.key), onTokenExpired, lg: lg || (() => {}), updateBadge: () => {} });
-      const m = {};
-      for (const [k, v] of Object.entries(results)) if (v.ltp > 0 && v.cp > 0) m[k] = (v.ltp / v.cp - 1) * 100;
-      setToday(m);
-      const raw = await fetchQ(NIFTY, accessToken, onTokenExpired).catch(() => ({}));
-      const q = raw[NIFTY] || Object.values(raw)[0];
-      if (q?.last_price && q?.ohlc?.close) setNifty((n) => ({ ...n, today: (q.last_price / q.ohlc.close - 1) * 100 }));
+      const q = await loadQuotes([NIFTY, ...universe.map((s) => s.key)], accessToken, onTokenExpired);
+      setQuotes(q);
       setUpd(new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }));
       setErr('');
     } catch (e) { setErr('Could not load quotes: ' + e.message); }
-  }, [accessToken, universe, onTokenExpired, lg]);
+  }, [accessToken, universe, onTokenExpired]);
 
-  useEffect(() => { loadToday(); const id = setInterval(loadToday, 60000); return () => clearInterval(id); }, [loadToday]);
+  useEffect(() => { loadToday(); const id = setInterval(loadToday, 120000); return () => clearInterval(id); }, [loadToday]);
 
   // longer horizons: daily bars for F&O stocks + Nifty, progressive
   useEffect(() => {
@@ -59,8 +57,13 @@ export default function SectorMapPane() {
   }, [hz, accessToken, fo]); // eslint-disable-line
 
   const n = HZ.find((h) => h[0] === hz)[2];
-  const chgOf = useCallback((s) => (hz === 'today' ? today[s.key] ?? null : retOver(hist[s.key], n)), [hz, today, hist, n]);
-  const niftyChg = hz === 'today' ? nifty.today : retOver(hist[NIFTY], n);
+  const chgOf = useCallback((s) => {
+    const lc = liveChg(quotes[s.key], lastPrices[s.key]);
+    if (hz === 'today') return lc.chg;
+    return retWithLive(hist[s.key], n, lc.ltp, Date.now() / 1000);
+  }, [hz, quotes, lastPrices, hist, n]);
+  const niftyChg = chgOf({ key: NIFTY });
+  const liveCount = useMemo(() => universe.filter((s) => lastPrices[s.key]?.ltp > 0).length, [universe, lastPrices]);
 
   const sectors = useMemo(() => {
     const by = {};
@@ -74,7 +77,7 @@ export default function SectorMapPane() {
   }, [universe, fo, chgOf, hz]);
 
   const selSec = sectors.find((s) => s.name === sel) || null;
-  const ext = Math.max(1, Math.ceil(Math.max(...sectors.map((s) => Math.abs(s.chg)), Math.abs(niftyChg || 0)) * 1.25));
+  const ext = Math.max(1, Math.ceil(Math.max(0, ...sectors.map((s) => Math.abs(s.chg)), Math.abs(niftyChg || 0)) * 1.25));
   const W = 800, H = 380, PAD = 40;
   const order = useMemo(() => [...sectors].sort((a, b) => a.name.localeCompare(b.name)), [sectors]);
   const X = (i) => PAD + 30 + (i * (W - PAD * 2 - 60)) / Math.max(1, order.length - 1);
@@ -86,7 +89,8 @@ export default function SectorMapPane() {
     <div className="sm-wrap">
       <div className="sm-h">
         <h2>Sector Map</h2>
-        <span className="m">Which sectors are beating Nifty, and the stocks inside them{upd ? ' · updated ' + upd : ''}</span>
+        <span className="m">Which sectors are beating Nifty, and the stocks inside them</span>
+        <span className="sm-pill" style={{ background: liveCount ? '#dcfce7' : '#f1f5f9', color: liveCount ? '#15803d' : '#64748b' }}>{liveCount ? `● LIVE ticks ${liveCount}/${universe.length}${connected ? '' : ' (polling)'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed' + (upd ? ' · quotes ' + upd : '')}</span>
       </div>
       <div className="sm-bar">
         {HZ.map(([id, l]) => <button key={id} className={'sm-chip' + (hz === id ? ' on' : '')} onClick={() => { setHz(id); setSel(null); }}>{l}</button>)}
