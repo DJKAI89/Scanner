@@ -1,6 +1,7 @@
 // ── Shared candle loader for the Smart pages (read-only use of the existing api.js) ──
-import { fetchCandlesV3, fetchIntradayV3 } from '../services/api';
-import { toBars, istDay } from './smc';
+import { fetchCandlesV3, fetchIntradayV3, fetchQ } from '../services/api';
+import { prevFromQuote } from './live.js';
+import { toBars, istDay } from './smc.js';
 
 export const TFS = {
   '1m':  { label: '1m',  unit: 'minutes', n: 1,  days: 5,   intra: true },
@@ -31,12 +32,13 @@ export async function loadBars(key, tf, token, onExp, { ttl, days } = {}) {
   let hist = [];
   try { hist = toBars(await fetchCandlesV3(key, cfg.unit, cfg.n, ymd(from), ymd(to), token, onExp)); }
   catch (e) { if (e.message === 'TOKEN_EXPIRED') throw e; }
-  let today = [];
+  let today = [], intraErr = '';
   if (cfg.intra) {
     try { today = toBars(await fetchIntradayV3(key, cfg.unit, cfg.n, token, onExp)); }
-    catch (e) { if (e.message === 'TOKEN_EXPIRED') throw e; }
+    catch (e) { if (e.message === 'TOKEN_EXPIRED') throw e; intraErr = e.message; }
   }
   const bars = merge(hist, today);
+  bars.intraErr = intraErr;
   cache.set(ck, { at: Date.now(), bars });
   return bars;
 }
@@ -70,3 +72,19 @@ export async function pool(items, worker, { concurrency = 3, onProgress, isCance
 
 // Recent 5-minute bars (a few days, enough to find the last session and its previous close).
 export const loadSession5 = (key, token, onExp, ttl) => loadBars(key, '5m', token, onExp, { days: 6, ttl });
+
+// Batched REST quotes: key -> { ltp, prev, volume }. prev comes from net_change (see live.js).
+export async function loadQuotes(keys, token, onExp) {
+  const out = {};
+  const uniq = [...new Set(keys)];
+  for (let i = 0; i < uniq.length; i += 50) {
+    const batch = uniq.slice(i, i + 50);
+    const raw = await fetchQ(batch.join(','), token, onExp);
+    for (const k of batch) {
+      const v = raw[k] || raw[k.replace('|', ':')];
+      const ltp = Number(v?.last_price) || 0;
+      if (ltp > 0) out[k] = { ltp, prev: prevFromQuote(v), volume: Number(v?.volume) || 0 };
+    }
+  }
+  return out;
+}

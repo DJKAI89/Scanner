@@ -192,7 +192,7 @@ export function readSmc(bars, { swing = 2, daily = null } = {}) {
   const out = {
     price: last, atr: r2(atr[atr.length - 1]),
     bias: trend > 0 ? 'bullish' : trend < 0 ? 'bearish' : 'neutral',
-    structure: le ? { type: le.type, dir: le.dir, level: r2(le.level), time: hm(le.t), today: le.i >= todayIdx } : null,
+    structure: le ? { type: le.type, dir: le.dir, level: r2(le.level), time: hm(le.t), t: le.t, today: le.i >= todayIdx } : null,
     breaksToday: tev.length,
     orderBlocks: near(obs).map(fmt), fvgs: near(fv).map(fmt),
     liquidity: Object.fromEntries(Object.entries(liq).map(([k, v]) => [k, r2(v)])),
