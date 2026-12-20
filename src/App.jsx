@@ -22,6 +22,7 @@ const SettingsPane = lazy(() => import('./panes/SettingsPane'));
 const SmartChartPane = lazy(() => import('./panes/SmartChartPane'));
 const SectorMapPane = lazy(() => import('./panes/SectorMapPane'));
 const SmartMoneyPane = lazy(() => import('./panes/SmartMoneyPane'));
+const SwingLabPane = lazy(() => import('./panes/SwingLabPane'));
 
 // ── Pane registry ──
 const PANES = {
@@ -38,6 +39,7 @@ const PANES = {
   smartchart: SmartChartPane,
   sectormap: SectorMapPane,
   smartmoney: SmartMoneyPane,
+  swinglab: SwingLabPane,
 };
 
 function PaneFallback() {
