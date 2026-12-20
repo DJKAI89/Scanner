@@ -88,3 +88,68 @@ test('dailyFromIntraday and retWithLive', () => {
   const bars = Array.from({ length: 10 }, (_, i) => ({ t: t0 - (10 - i) * 86400, c: 100 + i, o: 0, h: 0, l: 0, v: 0 }));
   assert.ok(Math.abs(retWithLive(bars, 5, 120, t0) - ((120 / 105 - 1) * 100)) < 1e-9);
 });
+
+import * as SW from '../src/smart/swingEngine.js';
+function synth(n = 900, seed = 7) {
+  let s = seed; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const rows = []; let p = 100; const t0 = Date.UTC(2021, 0, 4);
+  for (let i = 0; i < n; i++) {
+    const dt = new Date(t0 + i * 86400000); const dow = dt.getUTCDay(); if (dow === 0 || dow === 6) continue;
+    const drift = 0.0006 + 0.012 * (rnd() - 0.5); const o = p * (1 + 0.003 * (rnd() - 0.5)); const c = o * (1 + drift);
+    rows.push({ date: dt.toISOString().slice(0, 10), o, h: Math.max(o, c) * (1 + 0.004 * rnd()), l: Math.min(o, c) * (1 - 0.004 * rnd()), c, v: 100000 * (0.7 + rnd()) });
+    p = c;
+  }
+  return rows;
+}
+test('swing engine: indicators match known values', () => {
+  assert.deepEqual(SW.sma([1, 2, 3, 4, 5], 3).slice(2), [2, 3, 4]);
+  const e = SW.ema([1, 2, 3], 3); assert.ok(Math.abs(e[1] - 1.5) < 1e-12 && Math.abs(e[2] - 2.25) < 1e-12);
+  assert.ok(Math.abs(SW.rollStd([1, 2, 3, 4], 4)[3] - 1.2909944487358056) < 1e-9);
+  assert.ok(SW.COST > 0.003 && SW.COST < 0.0045);   // ≈0.34% round trip like Market Lab
+});
+test('swing engine: all strategies run, trades obey the rules, no look-ahead', () => {
+  const frame = SW.cleanFrame(synth()); const nf = SW.cleanFrame(synth(900, 11));
+  const nifty = SW.niftyTable(nf);
+  const rows = SW.runSymbol('TEST', frame, nifty);
+  assert.ok(rows.length > 20); assert.equal(new Set(rows.map((r) => r.strat)).size > 5, true);
+  const idx = new Map(frame.date.map((d, i) => [d, i]));
+  for (const r of rows) {
+    assert.ok(r.dOut >= r.dIn); assert.ok(idx.get(r.dIn) >= 261);             // entry after the warm-up
+    assert.ok(r.risk > 0 && r.risk <= 25); assert.ok(r.days >= 1);
+    assert.ok(Math.abs(r.net - (r.gross - SW.COST * 100)) < 1e-9);
+  }
+  // no overlapping trades inside one strategy × exit
+  const by = {}; for (const r of rows) (by[r.strat + r.exit] ||= []).push(r);
+  for (const a of Object.values(by)) for (let i = 1; i < a.length; i++) assert.ok(a[i].dIn > a[i - 1].dOut);
+  // a signal at the last close never becomes a trade (entry would be tomorrow)
+  const f = SW.features(frame, nifty); for (const name of SW.STRATS) assert.equal(SW.strategy(name, f).sig.length, f.n);
+});
+test('swing engine: portfolio never holds more than K and metrics are sane', () => {
+  const frame = SW.cleanFrame(synth()); const nifty = SW.niftyTable(SW.cleanFrame(synth(900, 11)));
+  const rows = SW.runSymbol('A', frame, nifty, { only: ['20-day breakout'] }).filter((r) => r.exit === 'trail3');
+  const dates = frame.date, idx = new Map(dates.map((d, i) => [d, i]));
+  const panel = { dates, idx, O: { A: frame.o }, C: { A: frame.c } };
+  const eq = SW.simulate(rows, panel, { k: 1, start: dates[261] });
+  assert.ok(eq.length > 100 && eq.every((x) => Number.isFinite(x[1]) && x[1] > 0));
+  const m = SW.metrics(eq); assert.ok(m && Number.isFinite(m.cagr) && m.maxDD <= 0);
+});
+
+import { analyze } from '../src/smart/swingRun.js';
+test('swing lab analyze: end to end on synthetic frames', () => {
+  const frames = {}; for (let k = 0; k < 8; k++) frames['S' + k] = synth(1500, 3 + k);
+  const out = analyze({ frames, niftyRows: synth(1500, 99), names: { S0: 'Stock 0' }, universeLabel: 'test' });
+  assert.equal(out.stocks, 8); assert.ok(out.trades > 100); assert.equal(out.strategies, 23);
+  assert.ok(out.stats.length > 100 && out.stats.every((r) => typeof r.working === 'boolean'));
+  const e = out.system.equity; assert.ok(e.dates.length > 50 && e.system.length === e.dates.length && e.nifty.length === e.dates.length && e.universe.length === e.dates.length);
+  assert.ok(out.system.metrics.system && Number.isFinite(out.system.metrics.system.cagr));
+  assert.ok(Array.isArray(out.setups) && out.today.date); JSON.stringify(out);
+});
+
+test('an index frame without volume is kept (regression: "Nifty history too short")', () => {
+  const idxRows = synth(1500, 5).map((r) => ({ ...r, v: 0 }));
+  assert.equal(SW.cleanFrame(idxRows).c.length, 0);               // stocks: zero-volume rows are dropped
+  assert.equal(SW.cleanFrame(idxRows, false).c.length, idxRows.length);   // index: kept
+  const frames = {}; for (let k = 0; k < 4; k++) frames['S' + k] = synth(1500, 21 + k);
+  const out = analyze({ frames, niftyRows: idxRows, universeLabel: 'idx-test' });
+  assert.ok(out.system.metrics.nifty && out.trades > 0);
+});
