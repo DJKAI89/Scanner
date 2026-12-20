@@ -1,0 +1,43 @@
+name: Swing Lab
+
+# Backtests 23 swing strategies on 5 years of Upstox daily candles and saves swing-lab/results.json to the
+# DATA repo (AI_GH_USER/AI_GH_REPO, the same secrets monitor-signals.yml uses). The Scanner "Swing Lab" page
+# reads that file and can start this workflow. Needs a valid UPSTOX_ACCESS_TOKEN secret.
+on:
+  # A push to this file makes GitHub register the workflow on the branch it is pushed to, so the Scanner can
+  # dispatch it from a feature branch before it is merged. The job is skipped for pushes.
+  push:
+    paths:
+      - '.github/workflows/swing-lab.yml'
+  workflow_dispatch:
+    inputs:
+      universe:
+        description: 'top500 (default), fo, or all800'
+        required: false
+        default: 'top500'
+  schedule:
+    - cron: '45 12 * * 1-5'   # 18:15 IST, after the day's candles are final
+
+concurrency:
+  group: swing-lab
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  swing:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: node scripts/swing-lab.mjs
+        env:
+          SWING_UNIVERSE: ${{ inputs.universe || 'top500' }}
+          GH_TOKEN: ${{ secrets.AI_GH_TOKEN }}
+          GH_USER: ${{ secrets.AI_GH_USER }}
+          GH_REPO: ${{ secrets.AI_GH_REPO }}
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
