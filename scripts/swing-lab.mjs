@@ -6,7 +6,9 @@ import { promisify } from 'node:util';
 import { analyze } from '../src/smart/swingRun.js';
 
 const gunzip = promisify(zlib.gunzip);
-const { UPSTOX_ACCESS_TOKEN: TOK, GH_TOKEN, GH_USER, GH_REPO } = process.env;
+const { GH_TOKEN, GH_USER, GH_REPO } = process.env;
+// Tolerate a pasted secret with spaces, a trailing newline, quotes or a "Bearer " prefix.
+const TOK = String(process.env.UPSTOX_ACCESS_TOKEN || '').trim().replace(/^Bearer\s+/i, '').replace(/^["']+|["']+$/g, '').trim();
 const UNIVERSE = (process.env.SWING_UNIVERSE || 'top500').toLowerCase();
 const YEARS = Math.min(10, Math.max(2, parseInt(process.env.SWING_YEARS || '5', 10)));
 const LIMIT = parseInt(process.env.SWING_LIMIT || '0', 10);
@@ -32,11 +34,34 @@ async function upGet(url, tries = 5) {
 }
 const isTokenError = (e) => e.status === 401 && /UDAPI100050|invalid token|token/i.test(e.body || '');
 
+// Facts about the token that are safe to print (length, shape, issue/expiry time) — never the token itself.
+const ist = (d) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST';
+function describeToken(t) {
+  const parts = t.split('.'), out = { len: t.length, jwt: parts.length === 3 };
+  if (out.jwt) {
+    try {
+      const p = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+      if (p.exp) out.exp = new Date(p.exp * 1000);
+      if (p.iat) out.iat = new Date(p.iat * 1000);
+    } catch { /* not decodable */ }
+  }
+  return out;
+}
+
 // One-key request, the same call shape the other workflows use, so a bad token shows up here with its real reason.
 async function checkToken() {
-  const j = await upGet('https://api.upstox.com/v2/market-quote/quotes?instrument_key=' + encodeURIComponent('NSE_INDEX|Nifty 50'));
-  const q = Object.values(j.data || {})[0];
-  console.log(`Token OK (${TOK.length} chars) — Nifty ${q?.last_price ?? '?'}`);
+  const d = describeToken(TOK), repo = process.env.GITHUB_REPOSITORY || 'this repo';
+  console.log(`Secret UPSTOX_ACCESS_TOKEN read from ${repo}: ${d.len} chars, ${d.jwt ? 'JWT shape ok' : 'NOT a JWT (wrong value pasted?)'}` +
+    (d.iat ? `, issued ${ist(d.iat)}` : '') + (d.exp ? `, expires ${ist(d.exp)}` : '') + `, now ${ist(new Date())}`);
+  try {
+    const j = await upGet('https://api.upstox.com/v2/market-quote/quotes?instrument_key=' + encodeURIComponent('NSE_INDEX|Nifty 50'));
+    const q = Object.values(j.data || {})[0];
+    console.log(`Token OK — Nifty ${q?.last_price ?? '?'}`);
+  } catch (e) {
+    if (!isTokenError(e)) throw e;
+    const why = d.exp && d.exp < new Date() ? `It expired at ${ist(d.exp)}.` : d.exp ? `It is not past its expiry (${ist(d.exp)}), so it may be a different or revoked token.` : 'Its expiry could not be read.';
+    throw new Error(`Upstox rejected the UPSTOX_ACCESS_TOKEN secret stored in ${repo}. ${why} Open ${repo} → Settings → Secrets and variables → Actions → UPSTOX_ACCESS_TOKEN → update it with today's token (raw token, no "Bearer"). The app only copies the token there when GitHub is set up in Settings, your GitHub token has "Secrets: write", and Settings points at ${repo}.`);
+  }
 }
 
 async function instruments() {
