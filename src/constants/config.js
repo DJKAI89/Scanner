@@ -73,6 +73,7 @@ export const TABS = [
   { id: 'smartchart', icon: '🧩', label: 'Smart Chart',   pageLabel: '🧩 Smart Chart'   },
   { id: 'sectormap',  icon: '🫧', label: 'Sector Map',    pageLabel: '🫧 Sector Map'    },
   { id: 'smartmoney', icon: '💹', label: 'Smart Money',   pageLabel: '💹 Smart Money'   },
+  { id: 'swinglab',   icon: '🧪', label: 'Swing Lab',     pageLabel: '🧪 Swing Lab'     },
   { id: 'settings',  icon: '⚙',  label: 'Settings',      pageLabel: '⚙ Settings'    },
 ];
 
