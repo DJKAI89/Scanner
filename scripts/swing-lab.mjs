@@ -18,11 +18,21 @@ const UP = { Authorization: `Bearer ${TOK}`, Accept: 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ymd = (d) => d.toISOString().slice(0, 10);
 
+// Global pacing: every request waits for its slot, so parallel workers never burst past Upstox's rate limit.
+let GAP = 220, nextSlot = 0;
+async function pace() { const now = Date.now(), at = Math.max(now, nextSlot); nextSlot = at + GAP; if (at > now) await sleep(at - now); }
+
 // Never guess: every failure carries Upstox's own reply (status + error code/message), minus the token.
-async function upGet(url, tries = 5) {
+async function upGet(url, tries = 7) {
   for (let a = 0; a < tries; a++) {
+    await pace();
     const r = await fetch(url, { headers: UP });
-    if (r.status === 429 || r.status >= 500) { await sleep(800 * (a + 1) ** 2); continue; }
+    if (r.status === 429 || r.status >= 500) {
+      const ra = parseFloat(r.headers.get('retry-after') || '');
+      const wait = Number.isFinite(ra) ? ra * 1000 : Math.min(30000, 1000 * 2 ** a);
+      nextSlot = Math.max(nextSlot, Date.now() + wait);   // pause every worker, not just this one
+      continue;
+    }
     if (!r.ok) {
       const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 220);
       const err = new Error(`Upstox ${r.status} for ${url.replace(/instrument_key=[^&]{40,}/, 'instrument_key=…').slice(0, 110)} → ${body}`);
@@ -86,7 +96,7 @@ async function pickUniverse() {
       const j = await upGet('https://api.upstox.com/v2/market-quote/quotes?instrument_key=' + encodeURIComponent(batch.map((x) => x.instrument_key).join(',')));
       for (const v of Object.values(j.data || {})) { const x = batch.find((b) => b.instrument_key === v.instrument_token); if (x && v.last_price > 0) turnover.push([x, v.last_price * (v.volume || 0)]); }
     } catch (e) { if (isTokenError(e)) throw e; console.warn('quote batch failed:', e.message); }
-    await sleep(300);
+    await sleep(100);
   }
   return turnover.sort((a, b) => b[1] - a[1]).slice(0, want).map((x) => x[0]);
 }
@@ -119,17 +129,24 @@ console.log(`Universe ${UNIVERSE}: ${uni.length} stocks, ${from} → ${to}`);
 const nifty = await candles('NSE_INDEX|Nifty 50', from, to);
 console.log('Nifty bars', nifty.length);
 
-const frames = {}, names = {}; let done = 0, fail = 0;
+const frames = {}, names = {}; let done = 0;
+const failed = [];
 let next = 0;
-await Promise.all(Array.from({ length: 4 }, async () => {
+const fetchOne = async (x) => { frames[x.trading_symbol] = await candles(x.instrument_key, from, to); names[x.trading_symbol] = x.name; };
+await Promise.all(Array.from({ length: 3 }, async () => {
   while (next < uni.length) {
     const x = uni[next++];
-    try { frames[x.trading_symbol] = await candles(x.instrument_key, from, to); names[x.trading_symbol] = x.name; }
-    catch (e) { if (isTokenError(e)) throw e; fail++; if (fail <= 10) console.warn('skip', x.trading_symbol, e.message); }
+    try { await fetchOne(x); }
+    catch (e) { if (isTokenError(e)) throw e; failed.push(x); if (failed.length <= 5) console.warn('retry later:', x.trading_symbol, e.message.slice(0, 120)); }
     if (++done % 50 === 0) console.log(`  candles ${done}/${uni.length}`);
-    await sleep(60);
   }
 }));
+if (failed.length) {                         // second pass, slower, one at a time
+  console.log(`Retrying ${failed.length} stocks slowly…`); GAP = 700; let still = 0;
+  for (const x of failed) { try { await fetchOne(x); } catch (e) { if (isTokenError(e)) throw e; still++; } }
+  console.log(`Second pass: ${failed.length - still} recovered, ${still} still failing`);
+}
+const fail = uni.length - Object.keys(frames).length;
 console.log(`Candles done: ${Object.keys(frames).length} ok, ${fail} failed, ${Math.round((Date.now() - t0) / 1000)}s`);
 if (Object.keys(frames).length < 30) throw new Error('Too few stocks downloaded (' + Object.keys(frames).length + ') — see the "skip" lines above for Upstox\'s reason');
 
