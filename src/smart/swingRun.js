@@ -19,7 +19,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
 const bisectLE = (arr, x) => { let lo = 0, hi = arr.length - 1, ans = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (arr[m] <= x) { ans = m; lo = m + 1; } else hi = m - 1; } return ans; };
 
 export function analyze({ frames, niftyRows, names = {}, cut = '2024-07-01', capital = 1e6, generated = new Date().toISOString(), universeLabel = '' }) {
-  const nf = SW.cleanFrame(niftyRows);
+  const nf = SW.cleanFrame(niftyRows, false);   // the index has no volume
   if (nf.c.length < 500) throw new Error('Nifty history too short');
   const nifty = SW.niftyTable(nf);
   const clean = {};

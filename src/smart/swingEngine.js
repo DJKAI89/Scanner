@@ -141,10 +141,10 @@ export function follow(f, ie, stop, mode) {
   return [j, c[j]];
 }
 
-// Clean a raw daily frame the way the tests do: volume > 0, unique ascending dates.
-export function cleanFrame(rows) {
+// Clean a raw daily frame the way the tests do: volume > 0 (stocks only; an index has no volume), unique ascending dates.
+export function cleanFrame(rows, needVolume = true) {
   const m = new Map();
-  for (const r of rows) if (r.v > 0) m.set(r.date, r);
+  for (const r of rows) if (!needVolume || r.v > 0) m.set(r.date, r);
   const a = [...m.values()].sort((x, y) => (x.date < y.date ? -1 : 1));
   return { date: a.map((r) => r.date), o: a.map((r) => r.o), h: a.map((r) => r.h), l: a.map((r) => r.l), c: a.map((r) => r.c), v: a.map((r) => r.v) };
 }
