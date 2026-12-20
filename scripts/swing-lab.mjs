@@ -16,15 +16,27 @@ const UP = { Authorization: `Bearer ${TOK}`, Accept: 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ymd = (d) => d.toISOString().slice(0, 10);
 
+// Never guess: every failure carries Upstox's own reply (status + error code/message), minus the token.
 async function upGet(url, tries = 5) {
   for (let a = 0; a < tries; a++) {
     const r = await fetch(url, { headers: UP });
-    if (r.status === 401) throw new Error('Upstox token expired — refresh the UPSTOX_ACCESS_TOKEN secret');
     if (r.status === 429 || r.status >= 500) { await sleep(800 * (a + 1) ** 2); continue; }
-    if (!r.ok) throw new Error(`Upstox ${r.status} for ${url.slice(0, 90)}`);
+    if (!r.ok) {
+      const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 220);
+      const err = new Error(`Upstox ${r.status} for ${url.replace(/instrument_key=[^&]{40,}/, 'instrument_key=…').slice(0, 110)} → ${body}`);
+      err.status = r.status; err.body = body; throw err;
+    }
     return r.json();
   }
-  throw new Error('Upstox kept failing: ' + url.slice(0, 90));
+  throw new Error('Upstox kept failing (429/5xx): ' + url.slice(0, 90));
+}
+const isTokenError = (e) => e.status === 401 && /UDAPI100050|invalid token|token/i.test(e.body || '');
+
+// One-key request, the same call shape the other workflows use, so a bad token shows up here with its real reason.
+async function checkToken() {
+  const j = await upGet('https://api.upstox.com/v2/market-quote/quotes?instrument_key=' + encodeURIComponent('NSE_INDEX|Nifty 50'));
+  const q = Object.values(j.data || {})[0];
+  console.log(`Token OK (${TOK.length} chars) — Nifty ${q?.last_price ?? '?'}`);
 }
 
 async function instruments() {
@@ -43,13 +55,13 @@ async function pickUniverse() {
   }
   const want = UNIVERSE.startsWith('all') ? parseInt(UNIVERSE.slice(3), 10) || 800 : 500;
   const turnover = [];
-  for (let i = 0; i < eq.length; i += 200) {
-    const batch = eq.slice(i, i + 200);
+  for (let i = 0; i < eq.length; i += 50) {          // 50 per request, like the app
+    const batch = eq.slice(i, i + 50);
     try {
       const j = await upGet('https://api.upstox.com/v2/market-quote/quotes?instrument_key=' + encodeURIComponent(batch.map((x) => x.instrument_key).join(',')));
       for (const v of Object.values(j.data || {})) { const x = batch.find((b) => b.instrument_key === v.instrument_token); if (x && v.last_price > 0) turnover.push([x, v.last_price * (v.volume || 0)]); }
-    } catch (e) { if (/expired/.test(e.message)) throw e; console.warn('quote batch failed', e.message); }
-    await sleep(250);
+    } catch (e) { if (isTokenError(e)) throw e; console.warn('quote batch failed:', e.message); }
+    await sleep(300);
   }
   return turnover.sort((a, b) => b[1] - a[1]).slice(0, want).map((x) => x[0]);
 }
@@ -74,6 +86,7 @@ async function ghPut(path, obj) {
 }
 
 const t0 = Date.now();
+await checkToken();
 const to = ymd(new Date()), from = ymd(new Date(Date.now() - (YEARS * 365 + 30) * 86400e3));
 let uni = await pickUniverse();
 if (LIMIT) uni = uni.slice(0, LIMIT);
@@ -87,12 +100,13 @@ await Promise.all(Array.from({ length: 4 }, async () => {
   while (next < uni.length) {
     const x = uni[next++];
     try { frames[x.trading_symbol] = await candles(x.instrument_key, from, to); names[x.trading_symbol] = x.name; }
-    catch (e) { if (/expired/.test(e.message)) throw e; fail++; console.warn('skip', x.trading_symbol, e.message); }
+    catch (e) { if (isTokenError(e)) throw e; fail++; if (fail <= 10) console.warn('skip', x.trading_symbol, e.message); }
     if (++done % 50 === 0) console.log(`  candles ${done}/${uni.length}`);
     await sleep(60);
   }
 }));
 console.log(`Candles done: ${Object.keys(frames).length} ok, ${fail} failed, ${Math.round((Date.now() - t0) / 1000)}s`);
+if (Object.keys(frames).length < 30) throw new Error('Too few stocks downloaded (' + Object.keys(frames).length + ') — see the "skip" lines above for Upstox\'s reason');
 
 const out = analyze({ frames, niftyRows: nifty, names, universeLabel: UNIVERSE === 'fo' ? 'F&O stocks' : `Top ${uni.length} NSE stocks by turnover (today's list)` });
 console.log(`Analysed: ${out.stocks} stocks, ${out.trades} trades, ${out.working} working strategy/exit pairs, ${Math.round((Date.now() - t0) / 1000)}s`);
