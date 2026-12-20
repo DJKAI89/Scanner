@@ -78,11 +78,15 @@ export default function SectorMapPane() {
 
   const selSec = sectors.find((s) => s.name === sel) || null;
   const ext = Math.max(1, Math.ceil(Math.max(0, ...sectors.map((s) => Math.abs(s.chg)), Math.abs(niftyChg || 0)) * 1.25));
-  const W = 800, H = 380, PAD = 40;
+  const hostRef = useRef(null);
+  const [cw, setCw] = useState(360);
+  useEffect(() => { const el = hostRef.current; if (!el) return undefined; const ro = new ResizeObserver(() => setCw(el.clientWidth)); ro.observe(el); setCw(el.clientWidth); return () => ro.disconnect(); }, []);
+  const narrow = cw < 560;
+  const W = Math.max(280, cw - 8), H = narrow ? 340 : 400, PAD = 36;
   const order = useMemo(() => [...sectors].sort((a, b) => a.name.localeCompare(b.name)), [sectors]);
-  const X = (i) => PAD + 30 + (i * (W - PAD * 2 - 60)) / Math.max(1, order.length - 1);
+  const X = (i) => PAD + 14 + (i * (W - PAD * 2 - 28)) / Math.max(1, order.length - 1);
   const Y = (v) => H / 2 - (v / ext) * (H / 2 - 24);
-  const R = (c) => 10 + Math.sqrt(c) * 3.2;
+  const R = (c) => (narrow ? 6 + Math.sqrt(c) * 1.7 : 10 + Math.sqrt(c) * 3.2);
   const col = (v, a = 1) => (v >= 0 ? `rgba(22,163,74,${a})` : `rgba(220,38,38,${a})`);
 
   return (
@@ -101,9 +105,9 @@ export default function SectorMapPane() {
       {err && <div className="sm-err">{err}</div>}
 
       <div className="sm-grid two">
-        <div className="sm-card" style={{ padding: 6 }}>
+        <div className="sm-card" style={{ padding: 6 }} ref={hostRef}>
           {!sectors.length ? <div className="sm-row sm-mu" style={{ padding: 20 }}>Loading sectors…</div> : (
-            <svg viewBox={`0 0 ${W} ${H + 30}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+            <svg viewBox={`0 0 ${W} ${H + 30}`} width={W} height={H + 30} style={{ width: '100%', height: 'auto', display: 'block' }}>
               <rect x="0" y="0" width={W} height={Y(niftyChg || 0)} fill="rgba(22,163,74,.05)" />
               <rect x="0" y={Y(niftyChg || 0)} width={W} height={H - Y(niftyChg || 0)} fill="rgba(220,38,38,.05)" />
               {[-1, -0.5, 0, 0.5, 1].map((f) => { const v = f * ext; return (<g key={f}><line x1={PAD} x2={W - 10} y1={Y(v)} y2={Y(v)} stroke="#e2e8f0" strokeWidth="1" /><text x="4" y={Y(v) + 4} fontSize="10" fill="#94a3b8">{v > 0 ? '+' : ''}{v.toFixed(1)}%</text></g>); })}
@@ -113,15 +117,25 @@ export default function SectorMapPane() {
                 return (
                   <g key={s.name} style={{ cursor: 'pointer' }} onClick={() => setSel(s.name === sel ? null : s.name)}>
                     <circle cx={X(i)} cy={Y(s.chg)} r={R(s.count)} fill={col(s.chg, 0.22)} stroke={col(s.chg)} strokeWidth={sel === s.name ? 3 : run ? 2.5 : 1.2} />
-                    <text x={X(i)} y={Y(s.chg) - 1} textAnchor="middle" fontSize="10" fontWeight="800" fill="#0f172a">{s.name.length > 12 ? s.name.slice(0, 11) + '…' : s.name}</text>
-                    <text x={X(i)} y={Y(s.chg) + 11} textAnchor="middle" fontSize="10" fontWeight="700" fill={s.chg >= 0 ? '#15803d' : '#b91c1c'}>{s.chg > 0 ? '+' : ''}{s.chg.toFixed(2)}%</text>
-                    {run && <text x={X(i)} y={Y(s.chg) - R(s.count) - 4} textAnchor="middle" fontSize="9" fontWeight="800" fill="#15803d">RUNNING</text>}
+                    {(() => {
+                      const lvl = narrow ? i % 3 : 0, r = R(s.count), nm = s.name.length > (narrow ? 9 : 13) ? s.name.slice(0, narrow ? 8 : 12) + '…' : s.name;
+                      const ly = lvl === 2 ? Y(s.chg) + r + 11 : Y(s.chg) - r - 4 - (lvl === 1 ? 11 : 0);
+                      const rk = sectors.indexOf(s), showLbl = rk < 4 || rk >= sectors.length - 4 || run || sel === s.name;
+                      return narrow ? (<>
+                        {showLbl && <text x={X(i)} y={ly} textAnchor="middle" fontSize="9" fontWeight="800" fill="#0f172a">{nm}</text>}
+                        {r >= 12 && <text x={X(i)} y={Y(s.chg) + 3} textAnchor="middle" fontSize="8" fontWeight="700" fill={s.chg >= 0 ? '#15803d' : '#b91c1c'}>{s.chg > 0 ? '+' : ''}{s.chg.toFixed(1)}</text>}
+                      </>) : (<>
+                        <text x={X(i)} y={Y(s.chg) - 1} textAnchor="middle" fontSize="10" fontWeight="800" fill="#0f172a">{nm}</text>
+                        <text x={X(i)} y={Y(s.chg) + 11} textAnchor="middle" fontSize="10" fontWeight="700" fill={s.chg >= 0 ? '#15803d' : '#b91c1c'}>{s.chg > 0 ? '+' : ''}{s.chg.toFixed(2)}%</text>
+                      </>);
+                    })()}
+                    {run && !narrow && <text x={X(i)} y={Y(s.chg) - R(s.count) - 4} textAnchor="middle" fontSize="8" fontWeight="800" fill="#15803d">RUNNING</text>}
                   </g>
                 );
               })}
             </svg>
           )}
-          <div className="sm-mu" style={{ fontSize: 10.5, padding: '0 6px 6px' }}>Higher = stronger · above the blue Nifty line = beating the market · bigger bubble = more stocks · tap a sector to open it · RUNNING = 1%+ ahead of Nifty</div>
+          <div className="sm-mu" style={{ fontSize: 10.5, padding: '0 6px 6px' }}>Higher = stronger · above the blue Nifty line = beating the market · bigger bubble = more stocks · tap a sector to open it · RUNNING = 1%+ ahead of Nifty (thick outline){narrow ? ' · on a phone only the strongest and weakest are named; the list below has all' : ''}</div>
         </div>
 
         <div className="sm-card">
