@@ -1,6 +1,6 @@
 // ── Shared candle loader for the Smart pages (read-only use of the existing api.js) ──
-import { fetchCandlesV3, fetchIntradayV3, fetchQ } from '../services/api';
-import { prevFromQuote } from './live.js';
+import { fetchCandlesV3, fetchQ, apiGet, withRetry } from '../services/api';
+import { prevFromQuote, sessionStarted } from './live.js';
 import { toBars, istDay } from './smc.js';
 
 export const TFS = {
@@ -10,6 +10,19 @@ export const TFS = {
   '1H':  { label: '1H',  unit: 'hours',   n: 1,  days: 90,  intra: true },
   D:     { label: 'D',   unit: 'days',    n: 1,  days: 420, intra: false },
 };
+
+// Today's candles (V3 intraday). Same endpoint as the app's fetchIntradayV3, but with a correct IST clock check and
+// 400 ("no data yet", e.g. a holiday) treated as empty instead of an error.
+async function fetchIntraday(key, unit, n, token, onExp) {
+  if (!sessionStarted()) return [];
+  try {
+    const d = await withRetry(() => apiGet('/v3/historical-candle/intraday/' + encodeURIComponent(key) + '/' + unit + '/' + n, token, onExp), 'intraday:' + unit + n);
+    return d?.data?.candles || [];
+  } catch (e) {
+    if (e.message?.startsWith('HTTP 400')) return [];
+    throw e;
+  }
+}
 
 const cache = new Map(); // key|tf -> { at, bars }
 const ymd = (d) => d.toISOString().slice(0, 10);
@@ -34,7 +47,7 @@ export async function loadBars(key, tf, token, onExp, { ttl, days } = {}) {
   catch (e) { if (e.message === 'TOKEN_EXPIRED') throw e; }
   let today = [], intraErr = '';
   if (cfg.intra) {
-    try { today = toBars(await fetchIntradayV3(key, cfg.unit, cfg.n, token, onExp)); }
+    try { today = toBars(await fetchIntraday(key, cfg.unit, cfg.n, token, onExp)); }
     catch (e) { if (e.message === 'TOKEN_EXPIRED') throw e; intraErr = e.message; }
   }
   const bars = merge(hist, today);

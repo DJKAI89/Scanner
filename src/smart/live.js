@@ -62,3 +62,17 @@ export function retWithLive(bars, n, ltp, nowT) {
   if (ltp > 0) { if (istDay(bars[bars.length - 1].t) === today) c[c.length - 1] = ltp; else c.push(ltp); }
   return c.length > n ? (c[c.length - 1] / c[c.length - 1 - n] - 1) * 100 : null;
 }
+
+// ── IST clock that does not depend on the locale's string format ──
+// (The app's localIsOpen() splits toLocaleString() on ", ", but engines that print "Mon 10:12" have no comma,
+//  so it reads 00:00 and reports "closed" all day, which silently skips today's intraday candles.)
+export function istNowParts(d = new Date()) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  return { day: p.weekday, h: +p.hour % 24, m: +p.minute };
+}
+// Is it a weekday and past 09:15 IST? Today's candles exist from then until midnight (also after the close).
+export function sessionStarted(d = new Date()) {
+  const { day, h, m } = istNowParts(d);
+  return day !== 'Sat' && day !== 'Sun' && h * 60 + m >= 555;
+}
