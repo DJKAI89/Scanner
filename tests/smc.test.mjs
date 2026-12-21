@@ -153,3 +153,14 @@ test('an index frame without volume is kept (regression: "Nifty history too shor
   const out = analyze({ frames, niftyRows: idxRows, universeLabel: 'idx-test' });
   assert.ok(out.system.metrics.nifty && out.trades > 0);
 });
+
+import { istNowParts, sessionStarted } from '../src/smart/live.js';
+test('IST clock helpers work whatever the locale string looks like', () => {
+  const mon1012 = new Date(Date.UTC(2026, 11, 21, 4, 42));       // Mon 21 Dec 2026 10:12 IST
+  assert.deepEqual(istNowParts(mon1012), { day: 'Mon', h: 10, m: 12 });
+  assert.equal(sessionStarted(mon1012), true);
+  assert.equal(sessionStarted(new Date(Date.UTC(2026, 11, 21, 3, 30))), false);   // 09:00 IST, before the open
+  assert.equal(sessionStarted(new Date(Date.UTC(2026, 11, 21, 16, 30))), true);   // 22:00 IST, after the close: today's candles still exist
+  assert.equal(sessionStarted(new Date(Date.UTC(2026, 11, 20, 6, 0))), false);    // Sunday
+  assert.equal(istNowParts(new Date(Date.UTC(2026, 11, 20, 18, 45))).h, 0);       // 00:15 IST Monday, hour is 0 not 24
+});
