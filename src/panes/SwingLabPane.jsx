@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { hasGh, readSwingResults, startSwingRun, latestSwingRun } from '../smart/swingLabService';
+import { hasGh, readSwingResults, startSwingRun, latestSwingRun, codeRepoInfo } from '../smart/swingLabService';
+import { syncUpstoxTokenToGithub } from '../services/githubSecretSync';
+import { resolveAccessToken } from '../services/api';
 import { EXIT_NAMES } from '../smart/swingEngine';
 import '../smart/smart.css';
 
@@ -30,7 +32,7 @@ function Curve({ eq, showOff }) {
 }
 
 export default function SwingLabPane() {
-  const { gh, setActiveTab, setPendingLookupSymbol } = useApp();
+  const { gh, token, lg, showToast, setActiveTab, setPendingLookupSymbol } = useApp();
   const [data, setData] = useState(null);
   const [state, setState] = useState('loading'); // loading | none | ready | error
   const [err, setErr] = useState('');
@@ -62,8 +64,14 @@ export default function SwingLabPane() {
 
   const start = async () => {
     setBusy(true); setErr('');
-    try { const t = await startSwingRun(gh, 'top500'); setRun({ status: 'queued' }); follow(t); }
-    catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try {
+      // The workflow runs in the CODE repo and reads its own UPSTOX_ACCESS_TOKEN secret: copy today's token there first
+      // (same sync the app does at login, but pointed at the code repo instead of the data repo).
+      const cr = codeRepoInfo();
+      const synced = await syncUpstoxTokenToGithub({ token: gh.token, user: cr.user, repo: cr.repo }, resolveAccessToken(token), lg, showToast);
+      if (!synced) setErr(`Could not copy today's Upstox token to ${cr.user}/${cr.repo} (your GitHub token probably lacks "Secrets: Read and write" on that repo). Starting the run anyway — it will fail unless that repo's UPSTOX_ACCESS_TOKEN secret is already current.`);
+      const t = await startSwingRun(gh, 'top500'); setRun({ status: 'queued' }); follow(t);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
 
   const rows = useMemo(() => {
@@ -90,6 +98,7 @@ export default function SwingLabPane() {
         {data && <span className="sm-mu" style={{ fontSize: 11 }}>Data to {data.to} · generated {data.generated.slice(0, 16).replace('T', ' ')} UTC</span>}
         {run?.url && <a className="sm-mu" style={{ fontSize: 11 }} href={run.url} target="_blank" rel="noreferrer">view run ↗</a>}
       </div>
+      <div className="sm-mu" style={{ fontSize: 11 }}>Run now first copies today's Upstox token to the Scanner repo's secret, so there is no manual step. The automatic after-close run uses the token from the last time you tapped it (or logged in) that day.</div>
       {running && <div className="sm-row sm-mu">The Action is downloading candles and testing 23 strategies (about 10–25 minutes). This page reloads when it finishes.</div>}
       {run?.status === 'completed' && run.conclusion !== 'success' && <div className="sm-err">The last run ended with "{run.conclusion}". Open the run link for the log (an expired UPSTOX_ACCESS_TOKEN secret is the usual cause).</div>}
       {err && <div className="sm-err">{err}</div>}
