@@ -6,6 +6,7 @@ const codeRepo = () => {
   const [u, r] = String(localStorage.getItem('scanner_code_repo') || '').split('/');
   return u && r ? { user: u, repo: r } : CODE_REPO;
 };
+export const codeRepoInfo = () => codeRepo();
 const headers = (gh, raw) => ({ Authorization: 'Bearer ' + gh.token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
 export const hasGh = (gh) => Boolean(gh?.token && gh?.user && gh?.repo);
 const codeUrl = (p) => `${GH_API}/repos/${codeRepo().user}/${codeRepo().repo}${p}`;
