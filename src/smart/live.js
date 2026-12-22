@@ -19,9 +19,10 @@ export function prevFromQuote(v) {
 }
 
 // % change from the live tick (its cp is the exact previous close), falling back to the REST quote.
-export function liveChg(quote, live) {
+// trustLiveCp=false in the feed's polling mode: there its cp is just ohlc.close, which equals the LTP intraday.
+export function liveChg(quote, live, trustLiveCp = true) {
   const ltp = live?.ltp > 0 ? live.ltp : quote?.ltp || 0;
-  const prev = live?.cp > 0 ? live.cp : quote?.prev || 0;
+  const prev = trustLiveCp && live?.cp > 0 ? live.cp : quote?.prev || 0;
   return { ltp, prev, chg: ltp > 0 && prev > 0 ? (ltp / prev - 1) * 100 : null };
 }
 
