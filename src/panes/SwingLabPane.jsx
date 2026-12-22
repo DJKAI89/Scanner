@@ -37,7 +37,6 @@ export default function SwingLabPane() {
   const [state, setState] = useState('loading'); // loading | none | ready | error
   const [err, setErr] = useState('');
   const [run, setRun] = useState(null);
-  const [lastRun, setLastRun] = useState(null);
   const [busy, setBusy] = useState(false);
   const [onlyWorking, setOnlyWorking] = useState(true);
   const [showOff, setShowOff] = useState(false);
@@ -51,14 +50,14 @@ export default function SwingLabPane() {
     catch (e) { setState('error'); setErr(e.message); }
   }, [gh]);
 
-  useEffect(() => { load(); if (hasGh(gh)) latestSwingRun(gh).then((r) => { if (r) { setLastRun(r); if (r.status !== 'completed') setRun(r); } }).catch(() => {}); return () => clearInterval(poll.current); }, [load]); // eslint-disable-line
+  useEffect(() => { load(); if (hasGh(gh)) latestSwingRun(gh).then((r) => { if (r && r.status !== 'completed') setRun(r); }).catch(() => {}); return () => clearInterval(poll.current); }, [load]); // eslint-disable-line
 
   const follow = useCallback((since) => {
     clearInterval(poll.current);
     poll.current = setInterval(async () => {
       const r = await latestSwingRun(gh).catch(() => null);
       if (!r || r.createdAt < since - 60000) return;
-      setRun(r); setLastRun(r);
+      setRun(r);
       if (r.status === 'completed') { clearInterval(poll.current); if (r.conclusion === 'success') load(); }
     }, 15000);
   }, [gh, load]);
@@ -97,12 +96,8 @@ export default function SwingLabPane() {
         <button className="sm-chip on" disabled={busy || running} onClick={start}>{running ? 'Running…' : busy ? 'Starting…' : '▶ Run now'}</button>
         <button className="sm-chip" onClick={load}>↻ Reload results</button>
         {data && <span className="sm-mu" style={{ fontSize: 11 }}>Newest candle: {data.to} · generated {new Date(data.generated).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST</span>}
-        {run?.url && <a className="sm-mu" style={{ fontSize: 11 }} href={run.url} target="_blank" rel="noreferrer">view run ↗</a>}
       </div>
-      <div className="sm-mu" style={{ fontSize: 11 }}>Run now first copies today's Upstox token to the Scanner repo's secret, so there is no manual step. The automatic after-close run uses the token from the last time you tapped it (or logged in) that day.</div>
-      {data && <div className="sm-mu" style={{ fontSize: 11 }}>A day's candle is final only after the close, so a run before then (or on a weekend) ends on the previous trading day: results stay the same until the next close. {lastRun ? `Last run: ${lastRun.status === 'completed' ? lastRun.conclusion : lastRun.status}, started ${new Date(lastRun.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })} IST.` : ''}</div>}
-      {running && <div className="sm-row sm-mu">The Action is downloading candles and testing 23 strategies (about 10–25 minutes). This page reloads when it finishes.</div>}
-      {run?.status === 'completed' && run.conclusion !== 'success' && <div className="sm-err">The last run ended with "{run.conclusion}". Open the run link for the log (an expired UPSTOX_ACCESS_TOKEN secret is the usual cause).</div>}
+      {run?.status === 'completed' && run.conclusion !== 'success' && <div className="sm-err">The last run ended with "{run.conclusion}". Check the Actions tab on GitHub for the log.</div>}
       {err && <div className="sm-err">{err}</div>}
       {state === 'loading' && <div className="sm-row sm-mu">Loading…</div>}
       {state === 'none' && <div className="sm-card"><div className="sm-row">No results yet. Tap <b>Run now</b> to start the first run (it saves <code>swing-lab/results.json</code> in your data repo). It also runs by itself every weekday after the close.</div></div>}
