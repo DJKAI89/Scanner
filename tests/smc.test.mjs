@@ -164,3 +164,10 @@ test('IST clock helpers work whatever the locale string looks like', () => {
   assert.equal(sessionStarted(new Date(Date.UTC(2026, 11, 20, 6, 0))), false);    // Sunday
   assert.equal(istNowParts(new Date(Date.UTC(2026, 11, 20, 18, 45))).h, 0);       // 00:15 IST Monday, hour is 0 not 24
 });
+
+test('liveChg ignores the feed cp in polling mode (it equals the LTP there)', () => {
+  const quote = { ltp: 100, prev: 98 }, tick = { ltp: 101, cp: 101 };      // polling mode: cp == ltp
+  assert.equal(liveChg(quote, tick, false).chg, (101 / 98 - 1) * 100);
+  assert.equal(liveChg(quote, { ltp: 101, cp: 99 }, true).prev, 99);        // websocket: exact cp wins
+  assert.equal(liveChg({ ltp: 100, prev: 0 }, tick, false).chg, null);      // unknown prev: skipped, never 0%
+});
