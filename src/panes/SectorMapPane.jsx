@@ -27,7 +27,7 @@ export default function SectorMapPane() {
 
   // live ticks for every stock + Nifty (the app's shared WebSocket; falls back to polling)
   const feedKeys = useMemo(() => [NIFTY, ...universe.map((s) => s.key)], [universe]);
-  const { lastPrices, connected } = useMarketFeed(accessToken, feedKeys, feedKeys.length > 1, { pollFallback: true, mode: 'ltpc' });
+  const { lastPrices, connected, wsMode } = useMarketFeed(accessToken, feedKeys, feedKeys.length > 1, { pollFallback: true, mode: 'ltpc' });
 
   // base values: batched REST quotes (previous close from net_change), refreshed every 2 minutes as a fallback
   const loadToday = useCallback(async () => {
@@ -58,10 +58,10 @@ export default function SectorMapPane() {
 
   const n = HZ.find((h) => h[0] === hz)[2];
   const chgOf = useCallback((s) => {
-    const lc = liveChg(quotes[s.key], lastPrices[s.key]);
+    const lc = liveChg(quotes[s.key], lastPrices[s.key], wsMode !== 'poll');
     if (hz === 'today') return lc.chg;
     return retWithLive(hist[s.key], n, lc.ltp, Date.now() / 1000);
-  }, [hz, quotes, lastPrices, hist, n]);
+  }, [hz, quotes, lastPrices, wsMode, hist, n]);
   const niftyChg = chgOf({ key: NIFTY });
   const liveCount = useMemo(() => universe.filter((s) => lastPrices[s.key]?.ltp > 0).length, [universe, lastPrices]);
 
@@ -94,7 +94,7 @@ export default function SectorMapPane() {
       <div className="sm-h">
         <h2>Sector Map</h2>
         <span className="m">Which sectors are beating Nifty, and the stocks inside them</span>
-        <span className="sm-pill" style={{ background: liveCount ? '#dcfce7' : '#f1f5f9', color: liveCount ? '#15803d' : '#64748b' }}>{liveCount ? `● LIVE ticks ${liveCount}/${universe.length}${connected ? '' : ' (polling)'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed' + (upd ? ' · quotes ' + upd : '')}</span>
+        <span className="sm-pill" style={{ background: liveCount ? '#dcfce7' : '#f1f5f9', color: liveCount ? '#15803d' : '#64748b' }}>{liveCount ? `● LIVE ${liveCount}/${universe.length} · ${wsMode === 'poll' ? 'polling every 15s' : connected ? 'WebSocket' : 'connecting'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed' + (upd ? ' · quotes ' + upd : '')}</span>
       </div>
       <div className="sm-bar">
         {HZ.map(([id, l]) => <button key={id} className={'sm-chip' + (hz === id ? ' on' : '')} onClick={() => { setHz(id); setSel(null); }}>{l}</button>)}

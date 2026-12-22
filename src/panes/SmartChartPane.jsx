@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { resolveAccessToken } from '../services/api';
 import { useMarketFeed } from '../hooks/useMarketFeed';
 import { INDEX_OPTS, QUICK_STOCKS } from '../constants/config';
-import { loadBars, loadSession5, TFS } from '../smart/smartData';
+import { loadBars, loadSession5, loadQuotes, TFS } from '../smart/smartData';
 import { readSmc, istDay } from '../smart/smc';
 import { applyTick, dailyFromIntraday } from '../smart/live';
 import { ZonesPrimitive } from '../smart/ZonesPrimitive';
@@ -36,8 +36,28 @@ export default function SmartChartPane() {
 
   // ── live ticks (the app's shared WebSocket; falls back to polling) ──
   const feedKeys = useMemo(() => (sel ? [sel.key] : []), [sel]);
-  const { lastPrices, connected } = useMarketFeed(accessToken, feedKeys, !!sel, { pollFallback: true, mode: 'ltpc' });
+  const { lastPrices, connected, wsMode } = useMarketFeed(accessToken, feedKeys, !!sel, { pollFallback: true, mode: 'ltpc' });
   const live = sel ? lastPrices[sel.key] : null;
+
+  // When the WebSocket is not delivering (feed in polling mode, or no tick for 8s), poll just this one symbol every 4s.
+  const tickAt = useRef(0);
+  const [polled, setPolled] = useState(null);
+  const [, setNow] = useState(0);
+  useEffect(() => { if (live?.ltp) tickAt.current = Date.now(); }, [live?.ltp]);
+  useEffect(() => {
+    if (!sel || !accessToken || !marketStatus?.open) return undefined;
+    let off = false;
+    const run = async () => {
+      if (wsMode !== 'poll' && Date.now() - tickAt.current < 8000) return;
+      try { const q = (await loadQuotes([sel.key], accessToken, onTokenExpired))[sel.key]; if (q && !off) setPolled({ ltp: q.ltp, prev: q.prev, t: Date.now() }); } catch { /* next round */ }
+    };
+    run(); const id = setInterval(run, 4000);
+    return () => { off = true; clearInterval(id); };
+  }, [sel, accessToken, marketStatus?.open, wsMode, onTokenExpired]);
+  useEffect(() => { if (!marketStatus?.open) return undefined; const id = setInterval(() => setNow((n) => n + 1), 1000); return () => clearInterval(id); }, [marketStatus?.open]);
+  const polledFresh = polled && polled.t > tickAt.current && polled.ltp > 0;
+  const curLtp = polledFresh ? polled.ltp : live?.ltp;
+  const lastAt = polledFresh ? polled.t : tickAt.current;
 
   const matches = useMemo(() => {
     const t = q.trim().toUpperCase();
@@ -135,22 +155,23 @@ export default function SmartChartPane() {
   // ── every live tick moves the last candle (no reload) ──
   useEffect(() => {
     const R = ref.current; const bars = barsRef.current;
-    if (!R.candle || !live?.ltp || !bars.length) return;
-    const r = applyTick(bars, live.ltp, Date.now() / 1000, tf);
+    if (!R.candle || !curLtp || !bars.length) return;
+    const r = applyTick(bars, curLtp, Date.now() / 1000, tf);
     if (!r) return;
     const b = r.bar;
     R.candle.update({ time: b.t + IST, open: b.o, high: b.h, low: b.l, close: b.c });
     if (r.isNew) barsRef.current = [...bars, b]; else barsRef.current = [...bars.slice(0, -1), b];
-  }, [live?.ltp, tf]); // eslint-disable-line
+  }, [curLtp, tf]); // eslint-disable-line
 
   const S = data.smc;
   const isD = tf === 'D';
   const lastClose = data.bars[data.bars.length - 1]?.c;
-  const ltp = live?.ltp || lastClose;
+  const ltp = curLtp || lastClose;
   const todayIst = istDay(Date.now() / 1000);
-  const prevClose = live?.cp > 0 ? live.cp : [...data.daily].reverse().find((b) => istDay(b.t) < todayIst)?.c;
+  const prevClose = (wsMode !== 'poll' && live?.cp > 0) ? live.cp : polled?.prev > 0 ? polled.prev : [...data.daily].reverse().find((b) => istDay(b.t) < todayIst)?.c;
   const chg = ltp && prevClose ? (ltp / prevClose - 1) * 100 : null;
-  const isLive = !!live?.ltp && marketStatus?.open;
+  const isLive = !!curLtp && marketStatus?.open;
+  const ageS = lastAt ? Math.max(0, Math.round((Date.now() - lastAt) / 1000)) : null;
   const dirCls = (d) => (d > 0 ? 'sm-up' : 'sm-dn');
   const side = (z) => (z.dist_pct === 0 ? 'price is inside' : `${Math.abs(z.dist_pct)}% ${z.dist_pct > 0 ? 'above' : 'below'}`);
   const stTime = S?.structure ? (isD ? new Date((S.structure.t + IST) * 1000).toISOString().slice(0, 10) : S.structure.time) : '';
@@ -193,7 +214,7 @@ export default function SmartChartPane() {
         <span className="sm-mu" style={{ fontSize: 12 }}>{sel?.n}{sel?.sec ? ' · ' + sel.sec : ''}</span>
         {ltp != null && <b style={{ fontSize: 16 }}>₹{ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>}
         {chg != null && <b className={chg >= 0 ? 'sm-up' : 'sm-dn'} style={{ fontSize: 13 }}>{chg >= 0 ? '+' : ''}{chg.toFixed(2)}%</b>}
-        <span className="sm-pill" style={{ background: isLive ? '#dcfce7' : '#f1f5f9', color: isLive ? '#15803d' : '#64748b' }}>{isLive ? (connected ? '● LIVE ticks' : '● LIVE (polling)') : marketStatus?.open ? '… waiting for tick' : 'Market closed · last close'}</span>
+        <span className="sm-pill" style={{ background: isLive ? '#dcfce7' : '#f1f5f9', color: isLive ? '#15803d' : '#64748b' }}>{isLive ? `● LIVE · ${polledFresh ? 'polling 4s' : wsMode === 'poll' ? 'polling 15s' : connected ? 'WebSocket' : 'connecting'}${ageS != null ? ` · ${ageS}s ago` : ''}` : marketStatus?.open ? '… waiting for tick' : 'Market closed · last close'}</span>
         {S && <span className="sm-pill" style={{ marginLeft: 'auto' }}>Bias: {S.bias}</span>}
       </div>
 

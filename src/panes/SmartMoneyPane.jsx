@@ -47,7 +47,7 @@ export default function SmartMoneyPane() {
 
   // live ticks for the picked stocks + indices (shared WebSocket; falls back to polling)
   const feedKeys = useMemo(() => [...IDX.map((i) => i.key), ...picks.map((p) => p.key)], [pickKey]); // eslint-disable-line
-  const { lastPrices, connected } = useMarketFeed(accessToken, feedKeys, feedKeys.length > 2, { pollFallback: true, mode: 'ltpc' });
+  const { lastPrices, connected, wsMode } = useMarketFeed(accessToken, feedKeys, feedKeys.length > 2, { pollFallback: true, mode: 'ltpc' });
 
   const build = useCallback((bars, prev) => {
     const day = lastSession(bars); if (!day.length) return null;
@@ -77,7 +77,7 @@ export default function SmartMoneyPane() {
   const nowM = Math.max(0, Math.min(SESSION_MIN, istMin(Date.now() / 1000) - 555));
   const todayIst = istDay(Date.now() / 1000);
   const withLive = (key, s) => {
-    const lc = liveChg(quotes[key], lastPrices[key]);
+    const lc = liveChg(quotes[key], lastPrices[key], wsMode !== 'poll');
     const chg = lc.chg ?? (s?.pts?.length ? s.pts[s.pts.length - 1].p : null);
     let pts = s?.pts;
     if (pts && marketStatus?.open && s.day === todayIst && lc.chg != null) pts = [...pts, { m: nowM, p: lc.chg }];
@@ -86,8 +86,8 @@ export default function SmartMoneyPane() {
   const rows = useMemo(() => picks.map((p) => {
     const s = sess[p.key]; const l = withLive(p.key, s);
     return { ...p, ...l, smc: s?.smc, day: s?.day, err: s?.err };
-  }).filter((r) => r.chg != null).sort((a, b) => b.chg - a.chg), [picks, quotes, sess, lastPrices, marketStatus?.open]); // eslint-disable-line
-  const idxLive = useMemo(() => Object.fromEntries(IDX.map((i) => [i.key, withLive(i.key, idx[i.key])])), [idx, quotes, lastPrices, marketStatus?.open]); // eslint-disable-line
+  }).filter((r) => r.chg != null).sort((a, b) => b.chg - a.chg), [picks, quotes, sess, lastPrices, wsMode, marketStatus?.open]); // eslint-disable-line
+  const idxLive = useMemo(() => Object.fromEntries(IDX.map((i) => [i.key, withLive(i.key, idx[i.key])])), [idx, quotes, lastPrices, wsMode, marketStatus?.open]); // eslint-disable-line
   const stale = marketStatus?.open && rows.length > 0 && rows.filter((r) => r.day != null && r.day < todayIst).length > rows.length / 2;
   const up = rows.filter((r) => r.chg > 0), dn = rows.filter((r) => r.chg < 0).reverse();
   const liveN = rows.filter((r) => lastPrices[r.key]?.ltp > 0).length;
@@ -237,7 +237,7 @@ export default function SmartMoneyPane() {
       <div className="sm-h">
         <h2>Smart Money</h2>
         <span className="m">Every F&O stock's move since the open · structure, zones and liquidity</span>
-        <span className="sm-pill" style={{ background: liveN ? '#dcfce7' : '#f1f5f9', color: liveN ? '#15803d' : '#64748b' }}>{liveN ? `● LIVE ticks ${liveN}/${rows.length}${connected ? '' : ' (polling)'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed · last session' + (upd ? ' · quotes ' + upd : '')}</span>
+        <span className="sm-pill" style={{ background: liveN ? '#dcfce7' : '#f1f5f9', color: liveN ? '#15803d' : '#64748b' }}>{liveN ? `● LIVE ${liveN}/${rows.length} · ${wsMode === 'poll' ? 'polling every 15s' : connected ? 'WebSocket' : 'connecting'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed · last session' + (upd ? ' · quotes ' + upd : '')}</span>
       </div>
       <div className="sm-bar">
         <span className="sm-mu" style={{ fontSize: 12 }}>Most-traded F&O stocks:</span>
