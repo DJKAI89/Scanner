@@ -101,9 +101,13 @@ async function pickUniverse() {
   return turnover.sort((a, b) => b[1] - a[1]).slice(0, want).map((x) => x[0]);
 }
 
+// Today's daily candle is unfinished until the market closes: drop it before ~15:45 IST so no signal uses a half-day bar.
+const istNow = new Date(Date.now() + 19800e3), TODAY_IST = istNow.toISOString().slice(0, 10);
+const DAY_FINAL = istNow.getUTCHours() * 60 + istNow.getUTCMinutes() >= 15 * 60 + 45 || [0, 6].includes(istNow.getUTCDay());
 async function candles(key, from, to) {
   const j = await upGet(`https://api.upstox.com/v3/historical-candle/${encodeURIComponent(key)}/days/1/${to}/${from}`);
-  return (j.data?.candles || []).map((c) => ({ date: String(c[0]).slice(0, 10), o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +c[5] || 0 }));
+  return (j.data?.candles || []).map((c) => ({ date: String(c[0]).slice(0, 10), o: +c[1], h: +c[2], l: +c[3], c: +c[4], v: +c[5] || 0 }))
+    .filter((r) => DAY_FINAL || r.date !== TODAY_IST);
 }
 
 async function ghPut(path, obj) {
