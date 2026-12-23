@@ -171,3 +171,14 @@ test('liveChg ignores the feed cp in polling mode (it equals the LTP there)', ()
   assert.equal(liveChg(quote, { ltp: 101, cp: 99 }, true).prev, 99);        // websocket: exact cp wins
   assert.equal(liveChg({ ltp: 100, prev: 0 }, tick, false).chg, null);      // unknown prev: skipped, never 0%
 });
+
+import { tradeStats, swingMarkers } from '../src/smart/swingView.js';
+test('swing view helpers: stats and markers', () => {
+  const tr = [{ dIn: '2026-01-05', dOut: '2026-01-20', net: 6, R: 2, days: 10 }, { dIn: '2026-02-02', dOut: '2026-02-09', net: -2, R: -1, days: 5 }];
+  const s = tradeStats(tr); assert.equal(s.n, 2); assert.equal(s.win, 50); assert.equal(s.avgNet, 2); assert.equal(s.best, 6); assert.equal(s.worst, -2);
+  assert.equal(tradeStats([]), null);
+  const m = swingMarkers(tr, new Map([['2026-01-05', 100], ['2026-01-20', 200], ['2026-02-02', 300]]), 19800);
+  assert.equal(m.length, 3);                                                   // the last exit is outside the chart range: skipped
+  assert.deepEqual(m.map((x) => x.time), [19900, 20000, 20100]);
+  assert.equal(m[1].text, '+6%'); assert.equal(m[1].color, '#16a34a'); assert.equal(m[0].shape, 'arrowUp');
+});
