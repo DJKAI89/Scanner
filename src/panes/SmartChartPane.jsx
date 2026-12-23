@@ -7,6 +7,9 @@ import { INDEX_OPTS, QUICK_STOCKS } from '../constants/config';
 import { loadBars, loadSession5, loadQuotes, TFS } from '../smart/smartData';
 import { readSmc, istDay } from '../smart/smc';
 import { applyTick, dailyFromIntraday } from '../smart/live';
+import { useSwing } from '../smart/useSwing';
+import { tradeStats, swingMarkers } from '../smart/swingView';
+import { STRATS, EXITS, EXIT_NAMES } from '../smart/swingEngine';
 import { ZonesPrimitive } from '../smart/ZonesPrimitive';
 import ResearchNote from '../smart/ResearchNote';
 import '../smart/smart.css';
@@ -29,6 +32,9 @@ export default function SmartChartPane() {
   const [layers, setLayers] = useState({ st: true, ob: true, fvg: true, liq: true, vwap: true });
   const [data, setData] = useState({ bars: [], daily: [], smc: null });
   const [busy, setBusy] = useState(false);
+  const [swingOn, setSwingOn] = useState(false);
+  const [strat, setStrat] = useState('VCP tightening break');
+  const [exitMode, setExitMode] = useState('rr3_40');
   const [err, setErr] = useState('');
   const barsRef = useRef([]);
 
@@ -58,6 +64,10 @@ export default function SmartChartPane() {
   const polledFresh = polled && polled.t > tickAt.current && polled.ltp > 0;
   const curLtp = polledFresh ? polled.ltp : live?.ltp;
   const lastAt = polledFresh ? polled.t : tickAt.current;
+
+  const swing = useSwing(sel, accessToken, onTokenExpired, swingOn && tf === 'D');
+  const swingTrades = useMemo(() => (swing.status === 'ready' ? swing.trades.filter((t) => t.strat === strat && t.exit === exitMode) : []), [swing, strat, exitMode]);
+  const swingSummary = useMemo(() => tradeStats(swingTrades), [swingTrades]);
 
   const matches = useMemo(() => {
     const t = q.trim().toUpperCase();
@@ -129,10 +139,16 @@ export default function SmartChartPane() {
     R.candle.setData(bars.map((b) => ({ time: b.t + IST, open: b.o, high: b.h, low: b.l, close: b.c })));
     R.lines.forEach((l) => R.candle.removePriceLine(l)); R.lines = [];
     if (!smc) { R.candle.setMarkers([]); R.zones.setZones([]); R.vwap.setData([]); return; }
-    R.candle.setMarkers(layers.st ? smc.chart.events.map((e) => ({
+    const stM = layers.st ? smc.chart.events.map((e) => ({
       time: e.t + IST, position: e.dir === 'bull' ? 'belowBar' : 'aboveBar', shape: e.dir === 'bull' ? 'arrowUp' : 'arrowDown',
       color: e.dir === 'bull' ? '#16a34a' : '#dc2626', text: e.type,
-    })) : []);
+    })) : [];
+    let swM = [];
+    if (isD && swingOn && swingTrades.length) {
+      const tByDate = new Map(bars.map((b) => [new Date((b.t + IST) * 1000).toISOString().slice(0, 10), b.t]));
+      swM = swingMarkers(swingTrades, tByDate, IST);
+    }
+    R.candle.setMarkers([...stM, ...swM].sort((a, b) => a.time - b.time));
     const z = [];
     if (layers.ob) for (const o of smc.chart.obs) z.push({ t: o.t + IST, lo: o.lo, hi: o.hi, fill: o.dir > 0 ? 'rgba(22,163,74,.12)' : 'rgba(220,38,38,.12)', stroke: o.dir > 0 ? '#16a34a' : '#dc2626', label: `${o.dir > 0 ? 'Bull' : 'Bear'} OB ${o.lo}–${o.hi}` });
     if (layers.fvg) for (const g of smc.chart.fvgs) z.push({ t: g.t + IST, lo: g.lo, hi: g.hi, fill: 'rgba(79,70,229,.10)', stroke: '#4f46e5', label: `FVG ${g.lo}–${g.hi}` });
@@ -143,6 +159,12 @@ export default function SmartChartPane() {
       add(L.pdh, isD ? 'Prev high' : 'PDH', '#ea580c'); add(L.pdl, isD ? 'Prev low' : 'PDL', '#ea580c');
       if (!isD) { add(L.or_hi, 'OR hi', '#64748b'); add(L.or_lo, 'OR lo', '#64748b'); }
     }
+    // today's swing setup: where the system would buy, stop and take profit
+    const su = isD && swingOn && swing.status === 'ready' ? swing.setup : null;
+    if (su) {
+      const add2 = (price, title, color) => { if (price != null) R.lines.push(R.candle.createPriceLine({ price, color, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title })); };
+      add2(su.entry ?? su.trigger, su.state === 'TRIGGERED' ? 'Buy' : 'Trigger', '#2563eb'); add2(su.stop, 'Stop', '#dc2626'); add2(su.target, 'Target 3R', '#16a34a');
+    }
     const vw = smc.chart.vwap;
     if (layers.vwap && vw && !isD) {
       const day0 = istDay(bars[bars.length - 1].t);
@@ -150,7 +172,7 @@ export default function SmartChartPane() {
     } else R.vwap.setData([]);
     const fk = (sel?.key || '') + '|' + tf;
     if (R.fitKey !== fk) { R.chart.timeScale().fitContent(); R.fitKey = fk; } // keep the user's zoom on refresh
-  }, [data, layers, tf, sel]);
+  }, [data, layers, tf, sel, swingOn, swing, swingTrades]);
 
   // ── every live tick moves the last candle (no reload) ──
   useEffect(() => {
@@ -204,6 +226,7 @@ export default function SmartChartPane() {
         {Object.keys(TFS).map((k) => <button key={k} className={'sm-chip' + (tf === k ? ' on' : '')} onClick={() => setTf(k)}>{TFS[k].label}</button>)}
         <span style={{ width: 8 }} />
         {LAYERS.map(([k, l]) => <button key={k} className={'sm-chip' + (layers[k] ? ' on' : '')} onClick={() => setLayers((p) => ({ ...p, [k]: !p[k] }))}>{l}</button>)}
+        {tf === 'D' && !sel?.index && <button className={'sm-chip' + (swingOn ? ' on' : '')} onClick={() => setSwingOn((v) => !v)}>Swing trades</button>}
         <button className="sm-chip" onClick={() => load(true)}>{busy ? 'Loading…' : '↻ Refresh'}</button>
       </div>
 
@@ -253,6 +276,31 @@ export default function SmartChartPane() {
           </>)}
         </div>
       </div>
+
+      {swingOn && tf === 'D' && (
+        <div className="sm-card" style={{ marginTop: 12 }}>
+          <h3>Swing system · {sel?.s}</h3>
+          <div className="sm-bar" style={{ marginTop: 0 }}>
+            <select className="sm-in" style={{ minWidth: 0 }} value={strat} onChange={(e) => setStrat(e.target.value)}>{STRATS.map((x) => <option key={x}>{x}</option>)}</select>
+            <select className="sm-in" style={{ minWidth: 0 }} value={exitMode} onChange={(e) => setExitMode(e.target.value)}>{EXITS.map((x) => <option key={x} value={x}>{EXIT_NAMES[x]}</option>)}</select>
+          </div>
+          {swing.status === 'loading' && <div className="sm-row sm-mu">Testing 5 years of this stock…</div>}
+          {swing.status === 'index' && <div className="sm-row sm-mu">Swing trades need a stock with volume, not an index.</div>}
+          {swing.status === 'short' && <div className="sm-row sm-mu">Only {swing.bars} daily candles are available for this stock, and the test needs about 400.</div>}
+          {swing.status === 'error' && <div className="sm-err">{swing.msg}</div>}
+          {swing.status === 'ready' && (<>
+            {swing.setup ? (
+              <div className="sm-row"><b className={swing.setup.state === 'TRIGGERED' ? 'sm-up' : ''}>{swing.setup.state === 'TRIGGERED' ? 'VCP system fired at the last close: buy next open' : 'VCP system: setup forming'}</b>
+                {' '}· {swing.setup.state === 'TRIGGERED' ? 'entry' : 'trigger'} {swing.setup.entry ?? swing.setup.trigger} · stop <span className="sm-dn">{swing.setup.stop}</span> · target 3R <span className="sm-up">{swing.setup.target}</span> · risk {swing.setup.riskPct}%
+                <div className="sm-mu" style={{ fontSize: 11 }}>As of {swing.asOf}. Lines are drawn on the chart.</div></div>
+            ) : <div className="sm-row sm-mu">The VCP system has no setup on this stock at the last close ({swing.asOf}).</div>}
+            {swingSummary ? (
+              <div className="sm-row" style={{ marginTop: 6 }}>On this stock, 5 years: <b>{swingSummary.n}</b> trades · win {swingSummary.win}% · avg <b className={swingSummary.avgNet >= 0 ? 'sm-up' : 'sm-dn'}>{swingSummary.avgNet > 0 ? '+' : ''}{swingSummary.avgNet}%</b> after costs ({swingSummary.avgR}R) · held {swingSummary.avgDays} days · best +{swingSummary.best}% · worst {swingSummary.worst}%</div>
+            ) : <div className="sm-row sm-mu" style={{ marginTop: 6 }}>This strategy never triggered on this stock in the period.</div>}
+            <div className="sm-mu" style={{ fontSize: 10.5, marginTop: 6 }}>Blue arrow = buy at the next open, dot = exit with the net %. One stock is a small sample: the Swing Lab page tests the whole universe. Educational, not advice.</div>
+          </>)}
+        </div>
+      )}
 
       {sel && <ResearchNote inst={sel} daily={data.daily} token={accessToken} onExp={onTokenExpired} />}
       <div className="sm-mu" style={{ fontSize: 10.5, marginTop: 10 }}>Educational, rules-based reading of price. Not investment advice.</div>
