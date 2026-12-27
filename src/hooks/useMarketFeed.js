@@ -1,3 +1,4 @@
+import { prevClose } from '../utils/quotes.js';
 import { useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { fetchQ, resolveAccessToken } from '../services/api.js';
 
@@ -166,7 +167,7 @@ function _decodeMapEntry(buf) {
 
 function decodeFeedResponse(arrayBuffer) {
   const buf = new Uint8Array(arrayBuffer);
-  const feeds = {}, pos_ref = { p: 0 };
+  const feeds = {};
   let pos = 0;
   while (pos < buf.length) {
     const { v: tag, p } = _readVarint(buf, pos); pos = p;
@@ -351,7 +352,7 @@ function _startPolling(token, pollFallback) {
         const priceMap = {};
         for (const [k, q] of Object.entries(map)) {
           const ltp = q.last_price || 0;
-          const cp  = q.ohlc?.close || ltp;
+          const cp  = prevClose(q);
           priceMap[k] = { ltp, cp };
         }
         _applyPrices(priceMap);
