@@ -15,7 +15,7 @@ from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import Dense
 from tensorflow.keras.layers import LSTM
 from tensorflow.keras.layers import Bidirectional
-from tensorflow.keras.layers import Dense, LSTM as KerasLSTM, Bidirectional, GRU, Conv1D, MaxPooling1D, Flatten, TimeDistributed, Dropout
+from tensorflow.keras.layers import LSTM as KerasLSTM, GRU, Conv1D, MaxPooling1D, Flatten, TimeDistributed, Dropout
 from tensorflow.keras.utils import to_categorical
 from tensorflow.keras.callbacks import EarlyStopping
 from sklearn.preprocessing import MinMaxScaler
