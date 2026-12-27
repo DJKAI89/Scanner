@@ -1,10 +1,9 @@
-import fs from 'node:fs';
 const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const store = new Map(); let n = 0;
 const put = (p, o) => store.set(p, { content: JSON.stringify(o), sha: 's' + (++n) });
 const mk = (id, key) => ({ id, type: 'STOCK', stock: id, instrKey: key, signal: 'BUY', date: today, time: '09:20', entry: 100, sl: 98, target: 106, targetT1: 102, targetT2: 104, targetT3: 106, confidence: 80, status: 'OPEN' });
-put('signal-logs/u1/index.json', { dates: [today], dailyStats: { [today]: { open: 4 } } });
-put(`signal-logs/u1/${today}.json`, { signals: [mk('STOP_FIRST', 'K1'), mk('TARGET_HIT_CASE', 'K2'), mk('BOTH_SAME_CANDLE', 'K3'), mk('UNTOUCHED', 'K4')] });
+put('signal-logs/u1/index.json', { dates: [today], dailyStats: { [today]: { open: 5 } } });
+put(`signal-logs/u1/${today}.json`, { signals: [mk('STOP_FIRST', 'K1'), mk('TARGET_HIT_CASE', 'K2'), mk('BOTH_SAME_CANDLE', 'K3'), mk('UNTOUCHED', 'K4'), mk('QUOTE_ONLY', 'NSE_EQ|ISIN5')] });
 const candle = (hhmm, o, h, l, c) => [`${today}T${hhmm}:00+05:30`, o, h, l, c, 1000, 0];
 const candles = {
   K1: [candle('09:25', 100, 101, 97.5, 99)],
@@ -30,7 +29,8 @@ globalThis.fetch = async (url, opts = {}) => {
   if (u.includes('/v2/market/holidays')) return json({ data: [] });
   if (u.includes('/market-quote/quotes')) {
     const keys = decodeURIComponent(u.split('instrument_key=')[1] || '').split(',');
-    return json({ data: Object.fromEntries(keys.map((k) => [k, { last_price: 100 }])) });
+    // Real Upstox shape: keyed "EXCH:SYMBOL", with the requested key in instrument_token.
+    return json({ data: Object.fromEntries(keys.map((k) => [`NSE_EQ:SYM_${k.split('|')[1]}`, { last_price: k.endsWith('ISIN5') ? 95 : 100, instrument_token: k }])) });
   }
   const m = u.match(/historical-candle\/(?:intraday\/)?([^/]+)\//);
   if (m) { const key = decodeURIComponent(m[1]); return json({ data: { candles: [...(candles[key] || [])].reverse() } }); }
