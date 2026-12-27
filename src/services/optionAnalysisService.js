@@ -195,7 +195,7 @@ async function loadOneChain(indexKey, expiry, spot, step, lot, niftyBullish, vix
 // ctx: { token, indexKey, step, lot, cfg, onTokenExpired, lg }
 // Returns: { spot, spotChg, vixVal, niftyBullish, marketCtx, expiryMode, expiryList }
 export async function loadOptionMeta(ctx, callbacks) {
-  const { token, indexKey, cfg, onTokenExpired, lg } = ctx;
+  const { token, indexKey, onTokenExpired, lg } = ctx;
   const { setProgress } = callbacks;
 
   setProgress('Fetching spot + VIX...');

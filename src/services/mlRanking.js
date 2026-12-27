@@ -112,8 +112,9 @@ let IDEA_KEY_BY_STRIKE = false;
 // By default one signal per idea (day + underlying + direction + 30-min block). Turning this on keeps
 // different strikes of the same idea as separate rows (AI_DEDUPE_BY_STRIKE=1 in the trainer).
 export function setIdeaKeyMode({ byStrike } = {}) { IDEA_KEY_BY_STRIKE = !!byStrike; }
+const isClosed = (s) => ['TARGET_HIT', 'SL_HIT', 'TIME_STOP'].includes(s?.status);
 export function describeDedupe(signals = []) {
-  const closed = signals.filter((x) => x.status === 'TARGET_HIT' || x.status === 'SL_HIT');
+  const closed = signals.filter((x) => isClosed(x));
   const kept = dedupeIdeas(closed);
   return { closed: closed.length, kept: kept.length, dropped: closed.length - kept.length, byStrike: IDEA_KEY_BY_STRIKE };
 }
@@ -1105,7 +1106,7 @@ function trainFamily(signals, type, featureNames) {
 }
 
 export function trainSignalMlModels(closedSignals = []) {
-  const closed = closedSignals.filter((sig) => !sig.planned && (sig.status === 'TARGET_HIT' || sig.status === 'SL_HIT'));
+  const closed = closedSignals.filter((sig) => !sig.planned && (isClosed(sig)));
   // One sample per idea, not per logged copy (see dedupeIdeas).
   const usable = dedupeIdeas(closed);
   const stockFamily = trainFamily(usable, 'STOCK', STOCK_FEATURES);

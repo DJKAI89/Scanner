@@ -3,7 +3,7 @@
 // All calculation, scoring, and API-call logic for the Options tab lives here.
 
 import { fetchQ, fetchOptions, fetchIntraday, fetchCandles } from './api.js';
-import { getIST, sleep, getISTDate, istDaysAgo } from '../utils/marketTime.js';
+import { sleep, getISTDate, istDaysAgo } from '../utils/marketTime.js';
 import { INDEX_OPTS, TOP_FO_SYMBOLS, SECTOR_CTX_MAP, NIFTY50_FALLBACK } from '../constants/config.js';
 import { calcMaxPain, calcOIWalls, computeCtxFromCandles, scanChain, applyAdaptWeights, applyCalibration, classifyMarketRegime, applyRegimeAdjustment, buildOptionConfluence, buildOptionIndSnap, candleOrder, interpretFIIDII, computeVixPercentile, vixRegimeShiftScore } from './technical.js';
 import { applyMlRanking, evaluateSignalGate, limitLearnedAdj } from './mlRanking.js';
@@ -269,7 +269,7 @@ export async function scanStockOptions({ inst, spot, spotChg, deps, env, expirie
 
   // Scan every expiry in the current month, merging picks (each pick carries its own .expiry)
   const allStkPicks = [];
-  for (const [ei, exp] of expiriesToScan.entries()) {
+  for (const exp of expiriesToScan) {
     const expChain = exp === expiry ? chain : await fetchOptions(inst.key, exp, accessToken, onTokenExpired).catch(() => []);
     if (!expChain.length) continue;
     const expMaxPain = exp === expiry ? stkMaxPain : calcMaxPain(expChain);

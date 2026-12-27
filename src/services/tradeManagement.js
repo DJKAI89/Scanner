@@ -16,7 +16,7 @@
 // A signal's pnlPct on a fully-closed trade is the size-weighted blend across
 // every partial tranche, not just the last fill.
 
-import { isBullSignal } from './github.js';
+import { isBullSignal, tradeDirection } from './github.js';
 
 const DEFAULTS = {
   t1ClosePct:    50,   // % of original position closed at T1
@@ -89,7 +89,14 @@ function holdMinutes(sig, istDate, istTime) {
 
 // Builds the final blended-pnl close, backfilling any target levels that were
 // gapped through without being recorded as their own partial tranche.
-function finalizeClose(sig, ltp, istDate, istTime, reason) {
+function finalizeClose(sig, ltp, istDate, istTime, reason, noQuote = false) {
+  // Expired with no quote: the exit value is unknown, so record no P&L (never a fake 0%).
+  if (noQuote) {
+    return {
+      status: 'EXPIRED', exitPrice: null, exitTime: istTime, exitDate: istDate, pnlPct: null,
+      exitReason: reason, remainingPct: 0, livePrice: null, livePnlPct: null,
+    };
+  }
   const partials = [...(sig.partials || [])];
   const hasHit = (level) => partials.some(p => p.level === level);
   let usedPct = partials.reduce((s, p) => s + p.pctClosed, 0);
@@ -104,14 +111,9 @@ function finalizeClose(sig, ltp, istDate, istTime, reason) {
   if (remaining > 0) partials.push({ level: reason === 'TARGET' ? 'T3' : reason, price: ltp, time: istTime, pctClosed: remaining });
 
   const blended = partials.reduce((s, t) => s + signedPnlPct(sig, t.price) * (t.pctClosed / 100), 0);
-  // If any partial target level (T1/T2/T3) genuinely fired at any point, the
-  // trade counts as TARGET_HIT even if the blended P&L across all tranches
-  // (including a later SL/trail-stop close on the remainder) works out
-  // marginally negative — e.g. a gap through the break-even stop. Blended
-  // P&L is still recorded accurately in pnlPct either way; only the
-  // win/loss STATUS label follows the "any target hit" rule.
+  // status records why the trade ended; win/loss is decided by net P&L (see outcome.js).
   const anyTargetHit = partials.some(p => p.level === 'T1' || p.level === 'T2' || p.level === 'T3');
-  const status = reason === 'EXPIRY' ? 'EXPIRED' : (anyTargetHit || blended >= 0 ? 'TARGET_HIT' : 'SL_HIT');
+  const status = reason === 'EXPIRY' ? 'EXPIRED' : anyTargetHit ? 'TARGET_HIT' : reason === 'TIME_STOP' ? 'TIME_STOP' : 'SL_HIT';
   // Path summary (partial-exit prices count as visited prices too).
   let { mfe, mae } = pathExtremes(sig, ltp);
   partials.forEach(p => { const v = signedPnlPct(sig, p.price); if (v > mfe) mfe = v; if (v < mae) mae = v; });
@@ -132,14 +134,14 @@ function finalizeClose(sig, ltp, istDate, istTime, reason) {
 // closed, or partials/trailSL/beActive/maxFavPrice if it's still open but
 // trade management adjusted something).
 export function evaluateSignalExit(sig, ltp, istDate, istTime, cfgIn = {}) {
-  if (!sig || sig.status !== 'OPEN' || !ltp || !sig.entry) return null;
+  if (!sig || sig.status !== 'OPEN' || !ltp || !sig.entry || !tradeDirection(sig)) return null;
   const cfg = { ...DEFAULTS, ...cfgIn };
   const isBuy = isBullSignal(sig);
   const pe = pathExtremes(sig, ltp);
 
   // 1) Option expiry — highest priority, the contract itself stops trading
   if (sig.type === 'OPTION' && sig.expiry && istDate > sig.expiry) {
-    return finalizeClose(sig, ltp, istDate, istTime, 'EXPIRY');
+    return finalizeClose(sig, ltp, istDate, istTime, 'EXPIRY', cfg.noQuote);
   }
 
   // 1b) Intraday-only trades (Today's Plan): flat by exitByTime on the day, or at the

@@ -1,3 +1,5 @@
+import { getChgPct } from '../utils/quotes.js';
+export { getChgPct };
 // ── Stock scan service — Picks scan + Breakout scan ──────────────
 // Extracted from StocksPane.jsx so the pane only handles UI/state wiring.
 // All calculation, scoring, and API-call logic for the Stocks tab lives here.
@@ -18,7 +20,7 @@ import { applyMlRanking, evaluateSignalGate, limitLearnedAdj } from './mlRanking
 import { pushShadow, drainShadow } from './shadowLog.js';
 import { getMtf, gradeMtf } from './mtf.js';
 import { stockTrigger } from './triggers.js';
-import { getIST, getISTDate, sleep } from '../utils/marketTime.js';
+import { getISTDate, sleep } from '../utils/marketTime.js';
 import { fetchIntraday } from './api.js';
 
 // ── Pure helpers ──────────────────────────────────────────────
@@ -40,14 +42,6 @@ export function sectorRsAdj(stockChg, secAvgChg, secCount, niftyChg, isBull, cfg
   const sectorLeads = (secAvgChg - niftyChg) * d >= 0;
   if (stockLeads && sectorLeads) return { adj: 0, aligned: true };
   return { adj: -(stockLeads || sectorLeads ? Math.round(pen / 2) : pen), aligned: false };
-}
-
-export function getChgPct(q) {
-  if (!q) return 0;
-  const ltp = q.last_price || 0;
-  if (q.net_change != null && ltp > 0) return (q.net_change / ltp) * 100;
-  const prev = q.ohlc?.close || ltp;
-  return prev > 0 ? (ltp - prev) / prev * 100 : 0;
 }
 
 export function interpPCR(p) {
@@ -471,7 +465,6 @@ export async function runPicksScan(ctx, callbacks) {
         const _adx     = calcADX(candlesS);
         const _vwapB   = calcVWAPBands(candlesS);
         const _rsiDiv  = calcRSIDivergence(candlesS);   // HTML passes candles, not closes
-        const instLtp = inst._q?.last_price || 0;
         const isAboveMA = (cls, p) => cls.length >= p ? cls[cls.length-1] > cls.slice(-p).reduce((a,b)=>a+b,0)/p : null;
         const _ema   = calcEMACrossover(closesLong);
         const _cross = calcRecentCross(closesLong, 5);
@@ -697,9 +690,7 @@ export async function runBreakoutScan(ctx, callbacks) {
     const dir=boDirection(ema,pdhl,st), isBull=dir==='BULL';
     const mom=calcMomentumConfluence(t.closes,isBull), wMTF=calcWeeklyMTF(t.weekly,ltp,isBull);
     // sector score: use secMap from picks scan if available, else fallback to stock's own day change
-    const sec=item.sec||item.s;
-    const secChgPct=item._q && item._q.ohlc?.close > 0
-      ? ((item._q.last_price - item._q.ohlc.close) / item._q.ohlc.close * 100) : 0;
+    const secChgPct = getChgPct(item._q);
     const secMapEntry = scanStats?.secMap?.[item.sec];
     const sectorScore = secMapEntry != null
       ? (secMapEntry > 0.5 ? 1 : secMapEntry < -0.5 ? -1 : 0)

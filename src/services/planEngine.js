@@ -11,6 +11,7 @@
 import { toChronological } from './technical.js';
 import { calculatePositionSize } from './tradeManagement.js';
 import { gradeMtf, nearestLevels } from './mtf.js';
+import { isClosed } from './outcome.js';
 
 export const PLAN_DEFAULTS = {
   maxTrades: 3,
@@ -369,7 +370,7 @@ export function riskMeter(planSignalsToday, cfg = PLAN_DEFAULTS, riskPerTradeRup
   for (const s of planSignalsToday || []) {
     const rp = s.planRiskPct || 0;
     if (s.status === 'OPEN') { openRisk += s.planRiskRupees || 0; open++; continue; }
-    if (s.status === 'TARGET_HIT' || s.status === 'SL_HIT' || s.status === 'EXPIRED') {
+    if (isClosed(s) || s.status === 'EXPIRED') {
       const R = rp > 0 && s.pnlPct != null ? s.pnlPct / rp : 0;
       realizedR += R;
       if (R < 0) lossRupees += -R * (s.planRiskRupees || 0);
@@ -389,7 +390,7 @@ export function riskMeter(planSignalsToday, cfg = PLAN_DEFAULTS, riskPerTradeRup
 export function setupScorecard(planSignals, minSample = PLAN_DEFAULTS.scorecardMinSample) {
   const by = {};
   for (const s of planSignals || []) {
-    if (!s.setup || !(s.status === 'TARGET_HIT' || s.status === 'SL_HIT' || s.status === 'EXPIRED')) continue;
+    if (!s.setup || !(isClosed(s) || s.status === 'EXPIRED')) continue;
     const rp = s.planRiskPct || 0;
     if (!(rp > 0) || s.pnlPct == null) continue;
     (by[s.setup] ||= []).push(s.pnlPct / rp);

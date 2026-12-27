@@ -77,27 +77,6 @@ export function enrichPortfolioRows(arr, lastPrices) {
   });
 }
 
-// Groups enriched rows by sector/exchange for the exposure chart.
-export function computeSectorMap(enrichedRows) {
-  const map = {};
-  enrichedRows.forEach(item => {
-    const sec = item.sector || item.exchange || 'Other';
-    if (!map[sec]) map[sec] = { value: 0, pnl: 0, count: 0 };
-    map[sec].value += item.value || 0;
-    map[sec].pnl   += item.pnl   || 0;
-    map[sec].count++;
-  });
-  return Object.entries(map).sort((a, b) => b[1].value - a[1].value);
-}
-
-// Flags sectors that exceed 40% of total portfolio value.
-export function computeConcentrationWarnings(sectorMap, totalValue) {
-  if (!totalValue) return [];
-  return sectorMap
-    .filter(([, v]) => v.value / totalValue > 0.4)
-    .map(([sec, v]) => `⚠ ${sec} is ${((v.value / totalValue) * 100).toFixed(0)}% of portfolio`);
-}
-
 export function sortRows(rows, sortCol, sortDir) {
   const arr = [...rows];
   const dir = sortDir === 'asc' ? 1 : -1;

@@ -1,3 +1,4 @@
+import { prevClose } from '../utils/quotes.js';
 // ── Heatmap service — batched base-price load + live enrichment ──
 // Extracted from HeatmapPane.jsx so the pane only handles UI/state wiring.
 // All calculation and API-call logic for the Heatmap tab lives here.
@@ -23,7 +24,7 @@ export async function loadBasePrices(ctx) {
       fetchQ(batch.join(','), accessToken, onTokenExpired).then(raw => {
         for (const [k, q] of Object.entries(raw)) {
           const ltp = q.last_price || 0;
-          const cp  = q.ohlc?.close || 0;
+          const cp  = prevClose(q);
           if (ltp > 0) results[k] = { ltp, cp, volume: q.volume || 0 };
         }
       })

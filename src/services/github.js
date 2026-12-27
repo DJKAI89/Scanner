@@ -3,6 +3,7 @@
 import { optionTrigger } from './triggers.js';
 import { getISTDate } from '../utils/marketTime.js';
 import { splitModelForStorage, mergeModelFromStorage } from './mlRanking.js';
+import { isClosed, isWin, isLoss } from './outcome.js';
 
 
 // ── userId helper — sanitised same as HTML ──
@@ -280,8 +281,8 @@ export async function ghReadDay(gh, date) {
 }
 
 function computeLogStats(signals = []) {
-  const hits = signals.filter((s) => s.status === 'TARGET_HIT').length;
-  const sls = signals.filter((s) => s.status === 'SL_HIT').length;
+  const hits = signals.filter((s) => isWin(s)).length;
+  const sls = signals.filter((s) => isLoss(s)).length;
   const open = signals.filter((s) => s.status === 'OPEN').length;
   const closed = hits + sls;
   return {
@@ -456,7 +457,7 @@ export function buildStockSignal(p, vixVal) {
     rsi:            p.rsi  || null,
     vix:            vixVal || null,
     reversal:       p.reversal?.type || 'NONE',
-    trigger:        p.entryTrigger?.trigger || p.ltp,
+    entryTriggerPx: p.entryTrigger?.trigger || p.ltp,
     triggerMethod:  p.entryTrigger?.method  || 'Market',
     // SL/Target method labels — exact HTML: from slTargets
     slMethod:       p.slTargets?.consMethod?.includes('R1') || p.slTargets?.consMethod?.includes('R2') ? 'S1 support' : 'ATR+VIX',
@@ -627,10 +628,15 @@ export async function ghMigrateIfNeeded(gh, lg = () => {}) {
 }
 
 // ── isBullSignal — exact HTML port + legacy CALL/PUT backwards compat ──
+// 1 = long, -1 = short, 0 = not a trade (WATCH, AVOID, unknown).
+export function tradeDirection(sig) {
+  const v = String(sig?.signal ?? '').trim().toUpperCase();
+  if (!v || v === 'BUY' || v === 'STRONG BUY' || v === 'CALL' || v === 'PUT') return 1; // empty = legacy long
+  if (v === 'SELL' || v === 'STRONG SELL') return -1;
+  return 0;
+}
 export function isBullSignal(sig) {
-  // Handle legacy React values where BUY CE was stored as 'CALL', BUY PE as 'PUT'
-  if (sig.signal === 'CALL' || sig.signal === 'PUT') return true;
-  return sig.signal !== 'SELL';
+  return tradeDirection(sig) === 1;
 }
 
 // ── logSignals — auto-log after each scan (port from HTML logSignals) ──
@@ -660,7 +666,7 @@ export async function logSignals(gh, newSignals, vixVal, lg = () => {}) {
       const sameIdea = signals.filter(s => s.date === istDate && !s.shadow && s.stock === ns.stock && s.type === ns.type && view(s) === nv);
       const hasOpen = sameIdea.some(s => s.status === 'OPEN');
       const cooling = sameIdea.some(s => {
-        if (s.status !== 'SL_HIT' || !s.exitTime) return false;
+        if (!(s.status === 'SL_HIT' || (s.status === 'TIME_STOP' && s.pnlPct < 0)) || !s.exitTime) return false;
         const p = String(s.exitTime).split(':');
         return nowMin - ((+p[0]) * 60 + (+p[1])) < COOLDOWN_MIN;
       });
@@ -681,12 +687,12 @@ export async function logSignals(gh, newSignals, vixVal, lg = () => {}) {
     if (newSha) {
       const stats = {
         total: signals.length,
-        hits:  signals.filter(s => s.status === 'TARGET_HIT').length,
-        sls:   signals.filter(s => s.status === 'SL_HIT').length,
+        hits:  signals.filter(s => isWin(s)).length,
+        sls:   signals.filter(s => isLoss(s)).length,
         open:  signals.filter(s => s.status === 'OPEN').length,
         winRate: null,
       };
-      const closed = signals.filter(s => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
+      const closed = signals.filter(s => isClosed(s));
       if (closed.length) stats.winRate = Math.round(stats.hits / closed.length * 100);
       ghUpdateIndex(gh, istDate, stats).catch(() => {});
       lg(`Signal log: ✅ +${added} saved · ${skipped} unchanged`, 'o');

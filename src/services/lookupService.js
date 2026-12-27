@@ -1,3 +1,4 @@
+import { getChgPct } from '../utils/quotes.js';
 // ── Lookup service — single-stock/instrument lookup ───────────────
 // Extracted from LookupPane.jsx so the pane only handles UI/state wiring.
 // All calculation, scoring, and API-call logic for the Lookup tab lives here.
@@ -22,13 +23,6 @@ import { interpVIXSc, interpPCR, getDeliveryPct } from './stockScan';
 // page keeps these caches across scans, so the Analyse Stock page keeps them across lookups.
 const _lookupPcrCache = { current: {} };
 const _lookupIvCache  = { current: {} };
-
-export function getChgPct(q) {
-  if (!q) return 0;
-  const ltp = q.last_price || 0;
-  const prev = q.ohlc?.close || ltp;
-  return prev > 0 ? (ltp - prev) / prev * 100 : 0;
-}
 
 // ctx: { symbol, token, stocks, cfg, fiiInterp, adaptWeights, mlModels, onTokenExpired, lg }
 // callbacks: { setProgress }

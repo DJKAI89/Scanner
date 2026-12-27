@@ -1,10 +1,8 @@
 import { THROTTLE_MS } from '../constants/config.js';
+import { normalizeQuoteMap } from '../utils/quotes.js';
 import { sleep } from '../utils/marketTime.js';
 import { localIsOpen } from '../utils/marketTime.js';
 
-// ── Per-proxy cooldown registry ──
-const _proxyCooldown = { corsproxy: 0 };
-const PROXY_COOLDOWN_MS = 45000;
 let _lastCallTs = 0;
 
 export function normalizeAccessToken(raw) {
@@ -39,13 +37,6 @@ export function resolveAccessToken(token) {
   return normalizeAccessToken(token) || getStoredAccessToken();
 }
 
-function _proxyAvailable(name) {
-  return !_proxyCooldown[name] || Date.now() > _proxyCooldown[name];
-}
-function _proxySetCooldown(name, ms = PROXY_COOLDOWN_MS) {
-  _proxyCooldown[name] = Date.now() + ms;
-}
-
 async function throttle() {
   const now = Date.now(), gap = now - _lastCallTs;
   if (gap < THROTTLE_MS) await sleep(THROTTLE_MS - gap);
@@ -75,38 +66,24 @@ export async function withRetry(fn, label = '', retries = 3) {
   }
 }
 
-// ── Core API GET with proxy rotation ──
+// ── Core API GET ──
 export async function apiGet(url, token, onTokenExpired) {
   const full = 'https://api.upstox.com' + url;
   const hdrs = { Authorization: 'Bearer ' + resolveAccessToken(token), Accept: 'application/json' };
 
-  const buildProxies = () => {
-    const list = [];
-    list.push({ n: 'direct', f: () => fetch(full, { headers: hdrs }) });
-    if (_proxyAvailable('corsproxy'))
-      list.push({ n: 'corsproxy', f: () => fetch('https://corsproxy.io/?' + encodeURIComponent(full), { headers: hdrs }) });
-    if (list.length === 1)
-      list.push({ n: 'corsproxy', f: () => fetch('https://corsproxy.io/?' + encodeURIComponent(full), { headers: hdrs }), forced: true });
-    return list;
-  };
-
-  for (const p of buildProxies()) {
+  // Direct to Upstox only: the Authorization header must never pass through a third-party proxy.
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await p.f();
+      const res = await fetch(full, { headers: hdrs });
       if (res.status === 401) {
         if (onTokenExpired) onTokenExpired();
         throw new Error('TOKEN_EXPIRED');
       }
-      if (res.status === 429) {
-        if (!p.forced) _proxySetCooldown(p.n);
-        await sleep(800 + Math.random() * 400);
-        continue;
-      }
+      if (res.status === 429) { await sleep(800 + Math.random() * 400); continue; }
       if (res.status === 503 || res.status === 502) continue;
       if (res.status === 400) throw new Error('HTTP 400 (data not available yet)');
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const txt = await res.text();
-      return _parseUpstoxResponse(txt);
+      return _parseUpstoxResponse(await res.text());
     } catch (e) {
       if (e.message === 'TOKEN_EXPIRED') throw e;
       if (e.message?.startsWith('HTTP 4')) throw e;
@@ -125,21 +102,7 @@ export async function fetchQ(keys, token, onTokenExpired) {
     () => apiGet('/v2/market-quote/quotes?instrument_key=' + encodeURIComponent(cleaned), token, onTokenExpired),
     'fetchQ'
   );
-  const raw = d?.data || {};
-  const out = {};
-  for (const [k, v] of Object.entries(raw)) {
-    out[k.replace(/:/g, '|')] = v;
-    // Upstox keys equity quotes by "EXCHANGE:SYMBOL" (NSE_EQ:RELIANCE), but
-    // stocks.json carries ISIN-based instrument keys (NSE_EQ|INE002A01018) — so a
-    // lookup by the key the caller actually requested missed, silently dropping
-    // the stock (e.g. from the F&O options universe, which ranks by REST volume).
-    // Index keys happened to match because they're name-based. Also index each
-    // quote by the instrument_token it carries so lookups by the requested key
-    // always resolve; a no-op where the two already agree.
-    const tok = typeof v?.instrument_token === 'string' ? v.instrument_token.replace(/:/g, '|') : '';
-    if (tok && out[tok] === undefined) out[tok] = v;
-  }
-  return out;
+  return normalizeQuoteMap(d?.data || {});
 }
 
 // ── Historical candles ──
@@ -326,7 +289,7 @@ export async function fetchUserProfile(token, onTokenExpired) {
 export async function fetchMarketHolidays(token) {
   const url = 'https://api.upstox.com/v2/market/holidays';
   const hdrs = { Authorization: 'Bearer ' + resolveAccessToken(token), Accept: 'application/json' };
-  for (const fetchUrl of [url, 'https://corsproxy.io/?' + encodeURIComponent(url)]) {
+  for (const fetchUrl of [url]) {
     try {
       const res = await fetch(fetchUrl, { headers: hdrs });
       if (!res.ok) continue;
@@ -345,7 +308,7 @@ export async function fetchMarketStatus(token) {
   try {
     const url = 'https://api.upstox.com/v2/market/status/NSE';
     const hdrs = { Authorization: 'Bearer ' + resolveAccessToken(token), Accept: 'application/json' };
-    for (const fetchUrl of [url, 'https://corsproxy.io/?' + encodeURIComponent(url)]) {
+    for (const fetchUrl of [url]) {
       try {
         const res = await fetch(fetchUrl, { headers: hdrs });
         if (!res.ok) continue;

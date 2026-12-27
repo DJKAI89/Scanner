@@ -4,11 +4,12 @@
 
 import { ghReadMultipleDays, ghReadShadow, isBullSignal } from './github';
 import { runMlBacktest, estimateCostPct, signalWin, dedupeIdeas } from './mlRanking';
+import { isClosed, isWin, isLoss } from './outcome.js';
 
 // ── Pure helpers (exported for reuse in pane render where needed) ──
 export function wr(arr) {
   if (!arr?.length) return null;
-  const h = arr.filter(s => s.status === 'TARGET_HIT').length;
+  const h = arr.filter(s => isWin(s)).length;
   return { h, t: arr.length, r: Math.round(h / arr.length * 100) };
 }
 
@@ -27,7 +28,7 @@ export async function loadAnalysisData(ctx) {
   const signals = (await ghReadMultipleDays(gh, days)).filter(s => !s.planned);
   if (!signals.length) return { empty: true };
 
-  const closed  = signals.filter(s => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
+  const closed  = signals.filter(s => isClosed(s));
   const expired = signals.filter(s => s.status === 'EXPIRED');
   const open    = signals.filter(s => s.status === 'OPEN');
   const total   = closed.length;
@@ -37,15 +38,15 @@ export async function loadAnalysisData(ctx) {
   const overall   = wr(closed);
   const avgConf   = Math.round(closed.reduce((a, s) => a + (s.confidence || 50), 0) / total);
   const avgPnlAll = avgOf(closed);
-  const avgPnlTgt = avgOf(closed.filter(s => s.status === 'TARGET_HIT'));
-  const avgPnlSL  = avgOf(closed.filter(s => s.status === 'SL_HIT'));
+  const avgPnlTgt = avgOf(closed.filter(s => isWin(s)));
+  const avgPnlSL  = avgOf(closed.filter(s => isLoss(s)));
   const mlBacktest = runMlBacktest(closed, mlModels);
 
   // Streak
   const recent = [...closed].reverse();
   let streak = 0, streakType = '';
   for (const s of recent) {
-    const hit = s.status === 'TARGET_HIT';
+    const hit = isWin(s);
     if (!streakType) streakType = hit ? 'W' : 'L';
     if ((streakType === 'W') === hit) streak++; else break;
   }
@@ -56,7 +57,7 @@ export async function loadAnalysisData(ctx) {
     const d = s.exitDate || s.date;
     if (!byDate2[d]) byDate2[d] = { hits: 0, t: 0 };
     byDate2[d].t++;
-    if (s.status === 'TARGET_HIT') byDate2[d].hits++;
+    if (isWin(s)) byDate2[d].hits++;
   });
   const sparkPoints = Object.entries(byDate2)
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -109,7 +110,7 @@ export async function loadAnalysisData(ctx) {
     // For signals without exitDate, only use entry date if it's today (just resolved)
     const cd = s.exitDate || (s.date === todayIST ? todayIST : s.date);
     if (!byDate[cd]) byDate[cd] = { hits:0, sls:0, pnl:0, signals:[] };
-    byDate[cd][s.status==='TARGET_HIT'?'hits':'sls']++;
+    byDate[cd][isWin(s)?'hits':'sls']++;
     byDate[cd].pnl += (s.pnlPct||0);
     byDate[cd].signals.push(s);
   });
@@ -223,7 +224,7 @@ export async function loadAnalysisData(ctx) {
   const netOf = s => (s.pnlPct ?? 0) - estimateCostPct(s, s.type);
   const mean = arr => arr.length ? +(arr.reduce((x, y) => x + y, 0) / arr.length).toFixed(2) : null;
   const shadowAll = await ghReadShadow(gh, days).catch(() => []);
-  const shadowClosed = shadowAll.filter(s => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
+  const shadowClosed = shadowAll.filter(s => isClosed(s));
   let shadow = null;
   if (shadowAll.length) {
     const reasons = {};
@@ -249,8 +250,8 @@ export async function loadAnalysisData(ctx) {
   const skippedSigs = signals.filter(s => s.taken === false);
   let journal = null;
   if (takenSigs.length || skippedSigs.length) {
-    const doneT = takenSigs.filter(s => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
-    const doneS = skippedSigs.filter(s => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
+    const doneT = takenSigs.filter(s => isClosed(s));
+    const doneS = skippedSigs.filter(s => isClosed(s));
     const filled = doneT.filter(s => s.fillEntry > 0 && s.fillExit > 0 && s.entry > 0);
     const dirOf = s => (isBullSignal(s) ? 1 : -1);
     const realPct = s => dirOf(s) * (s.fillExit - s.fillEntry) / s.fillEntry * 100;
