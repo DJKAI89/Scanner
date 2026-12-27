@@ -1008,7 +1008,7 @@ function chooseRollback(globalModel, segmentModels) {
 // Walk-forward result without the heavy prediction list (that is only needed while training).
 function wfSummary(wf) {
   if (!wf) return null;
-  const { preds, ...rest } = wf; // eslint-disable-line no-unused-vars
+  const { preds, ...rest } = wf;
   return rest;
 }
 

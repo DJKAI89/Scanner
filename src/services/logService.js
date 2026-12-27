@@ -3,11 +3,9 @@ import { isBullSignal } from './github';
 // Extracted from LogPane.jsx so the pane only handles UI/state wiring.
 // All calculation and GitHub/API-call logic for the Signal Log tab lives here.
 
-import { ghWriteDay, ghReadDay, ghReadIndex } from './github';
-import { fetchQ } from './api';
+import { ghReadDay, ghReadIndex } from './github';
 import { getISTDate } from '../utils/marketTime';
 import { isClosed, isWin } from './outcome.js';
-import { resolveOpenSignal } from './monitorEngine.js';
 
 export function computeDayStats(sigs) {
   const closed  = sigs.filter(s => isClosed(s));
@@ -82,50 +80,3 @@ export function applyLivePrices(signals, lastPrices) {
   return { updated };
 }
 
-// Polls live REST quotes for all OPEN signals across all day-files and resolves
-// SL/Target hits — direction-aware (BUY vs SELL), unlike a naive single-direction check.
-// ctx: { gh, token, onTokenExpired, lg }
-export async function checkAllOutcomes(ctx) {
-  const { gh, token, cfg, onTokenExpired, lg } = ctx;
-  if (!gh.token || !gh.user || !gh.repo) throw new Error('GitHub not configured.');
-  if (!token) throw new Error('No Upstox token — log in first.');
-
-  const { dates, dailyStats } = await ghReadIndex(gh);
-  const datesWithOpen = dates.filter(d => dailyStats[d]?.open > 0);
-  if (!datesWithOpen.length) { lg('No open signals found.', 'w'); return { updated: 0 }; }
-  lg(`checkAllOutcomes: checking ${datesWithOpen.length} day file(s)`, 'o');
-
-  const dayMap = {};
-  const reads = await Promise.allSettled(datesWithOpen.map(d => ghReadDay(gh, d)));
-  reads.forEach((res, i) => { if (res.status==='fulfilled'&&res.value?.signals) dayMap[datesWithOpen[i]] = { signals:res.value.signals, sha:res.value.sha }; });
-
-  let updated = 0;
-  for (const [date, { signals: daySigs, sha }] of Object.entries(dayMap)) {
-    const openSigs = daySigs.filter(s => s.status === 'OPEN');
-    if (!openSigs.length) continue;
-    const keys = [...new Set(openSigs.map(s => s.instrKey || s.key).filter(Boolean))].join(',');
-    let quotes = {};
-    try { if (keys) quotes = await fetchQ(keys, token, onTokenExpired); } catch(_) {}
-    let changed = false;
-    const newSigs = [];
-    let closed = 0;
-    for (const s of daySigs) {
-      const instrK = s.instrKey || s.key;
-      if (s.status !== 'OPEN' || !instrK) { newSigs.push(s); continue; }
-      const now = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false });
-      const next = await resolveOpenSignal(s, {
-        ltp: quotes[instrK]?.last_price ?? null, today: getISTDate(), now, cfg, token, onTokenExpired,
-      });
-      if (next.status !== 'OPEN') {
-        lg(`${isWin(next) ? '✅' : '❌'} ${next.status.replace('_', ' ')}: ${s.sym || s.stock} (blended ${next.pnlPct ?? '—'}%)`, isWin(next) ? 'o' : 'w');
-        changed = true; closed++;
-      } else if (next !== s && (next.partials || next.trailSL != null || next.beActive)) { changed = true; closed++; }
-      newSigs.push(next);
-    }
-    if (!changed) continue;
-    if (await ghWriteDay(gh, newSigs, sha, date)) updated += closed;
-    else lg(`⚠ could not save ${date} to GitHub — run the check again`, 'w');
-  }
-  lg(`✅ checkAllOutcomes: ${updated} signal(s) updated`, 'o');
-  return { updated };
-}

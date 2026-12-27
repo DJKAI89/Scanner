@@ -1,5 +1,5 @@
 // ── Trade management engine ───────────────────────────────────────
-// Shared by AppContext's runSignalMonitor, logService's checkAllOutcomes,
+// Shared by AppContext's runSignalMonitor, 
 // and logService's resolveSignalsAgainstLivePrices — one implementation so
 // trailing-stop/break-even/partial-exit logic can't drift out of sync across
 // the 3 places signals get resolved (the SELL-direction bug earlier in this
