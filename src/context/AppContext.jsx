@@ -266,7 +266,7 @@ export function AppProvider({ children }) {
       setStocksStatus('⚠ Error: ' + e.message);
       lg('loadStocks: ' + e.message, 'w');
     }
-  }, [gh, stocks.length, lg]); // eslint-disable-line
+  }, [gh, stocks.length, lg]);
 
   // ── loadFIIDII — live from Upstox (falls back to GitHub fii-dii/latest.json) ──
   const loadFIIDII = useCallback(async (ghCfg, force = false) => {
@@ -313,7 +313,7 @@ export function AppProvider({ children }) {
       lg(`FII/DII loaded from GitHub fallback (${age}h old)`, 'o');
       if (age > 20) showToast(`⚠ FII/DII data is ${age}h old — update fii-dii/latest.json in GitHub`, '#d97706', 7000);
     } catch (e) { lg('loadFIIDII: ' + e.message, 'w'); }
-  }, [gh, token, fiiData, lg, showToast, onTokenExpired]); // eslint-disable-line
+  }, [gh, token, fiiData, lg, showToast, onTokenExpired]);
 
   // ── loadVixHistory — rolling daily VIX close window, once per day ──
   // Pulls the stored history from GitHub, appends any new daily closes from
@@ -348,7 +348,7 @@ export function AppProvider({ children }) {
       localStorage.setItem('scanner_vix_hist_date', todayStr);
       setVixHistorySeries(merged.map((c) => c.close));
     } catch (e) { lg('loadVixHistory: ' + e.message, 'w'); }
-  }, [gh, onTokenExpired, lg]); // eslint-disable-line
+  }, [gh, onTokenExpired, lg]);
 
   // ── loadConfCalibration + adaptWeights — self-calibrating from GitHub signal history ──
   // Two-layer calibration system:
