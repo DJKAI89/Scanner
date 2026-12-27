@@ -405,6 +405,7 @@ export default function OptionsPane() {
       if (p.confidence < effMinConf) return false;
       return matchesTab(p, g);
     })),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab/sortPicks only read filter and sortBy
   })).filter(g => g.picks.length > 0), [liveGroups, filter, sortBy, cfg.maxOptCapital, cfg.minOptConf, mlModels]);
 
   // Safety net: if the confidence/capital gate empties every group for the
@@ -424,6 +425,7 @@ export default function OptionsPane() {
       byGroup.get(key).picks.push({ ...p, _fallback: true });
     }
     return [...byGroup.values()];
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab/sortPicks only read filter and sortBy
   }, [filtered, liveGroups, filter]);
 
   return (

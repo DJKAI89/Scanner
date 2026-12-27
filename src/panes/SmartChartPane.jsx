@@ -183,7 +183,7 @@ export default function SmartChartPane() {
     const b = r.bar;
     R.candle.update({ time: b.t + IST, open: b.o, high: b.h, low: b.l, close: b.c });
     if (r.isNew) barsRef.current = [...bars, b]; else barsRef.current = [...bars.slice(0, -1), b];
-  }, [curLtp, tf]); // eslint-disable-line
+  }, [curLtp, tf]);
 
   const S = data.smc;
   const isD = tf === 'D';

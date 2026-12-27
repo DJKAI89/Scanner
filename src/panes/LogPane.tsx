@@ -4,11 +4,10 @@ import { Spinner, ErrorBanner, EmptyState, StatCard } from '../components/common
 import { isBullSignal, ghPatchSignal } from '../services/github';
 import {
   getSignalFeedKey, loadSignalLog,
-  applyLivePrices, checkAllOutcomes as checkAllOutcomesService,
+  applyLivePrices, 
 } from '../services/logService';
 import { fmt, fmtWhen, fmtRs0 } from '../utils/formatters';
 import { groupCorrelated } from '../utils/signalGroups';
-import { getIST, getISTDate } from '../utils/marketTime';
 import { useMarketFeed } from '../hooks/useMarketFeed.js';
 import Icon from '../components/Icon.jsx';
 
@@ -359,13 +358,11 @@ function SignalGroup({ members, lastPrices, marketOpen }) {
 }
 
 export default function LogPane() {
-  const { gh, token, cfg, onTokenExpired, updateBadge, lg, marketStatus, openSignalCount, runSignalMonitor } = useApp();
+  const { gh, token, cfg, updateBadge, lg, marketStatus, openSignalCount, runSignalMonitor } = useApp();
 
   const [loading, setLoading]         = useState(false);
-  const [checking, setChecking]       = useState(false);
   const [error, setError]             = useState('');
   const [signals, setSignals]         = useState([]);
-  const [sigShaMap, setSigShaMap]     = useState({});
   // stats derived live from filtered signals — see useMemo below
   const [filter, setFilter]           = useState('all');
   const [typeFilter, setTypeFilter]   = useState('all');
@@ -392,31 +389,18 @@ export default function LogPane() {
   // Real-time SL/Target resolution — works for BOTH stocks and options
   useEffect(() => {
     if (!wsConnected || !openSignals.length) return;
-    const istDate = getISTDate();
-    const istTime = new Date().toLocaleTimeString('en-IN', { timeZone:'Asia/Kolkata', hour12:false });
-
     setSignals(applyLivePrices(signals, lastPrices).updated);
   }, [lastPrices, wsConnected, cfg]); // eslint-disable-line
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const { signals: all, shaMap } = await loadSignalLog({ gh, days, lg, updateBadge });
+      const { signals: all } = await loadSignalLog({ gh, days, lg, updateBadge });
       setSignals(all);
-      setSigShaMap(prev => ({ ...prev, ...shaMap })); // preserve existing SHAs + add new ones
     } catch(e) { setError(e.message); lg('Log error: '+e.message,'e'); }
     finally { setLoading(false); }
   }, [gh, days, updateBadge, lg]);
 
-  // ── checkAllOutcomes — top-level useCallback (NOT inside load) ──
-  const checkAllOutcomes = useCallback(async () => {
-    setChecking(true); setError('');
-    try {
-      await checkAllOutcomesService({ gh, token, cfg, onTokenExpired, lg });
-      await load();
-    } catch(e) { setError('Outcome check failed: ' + e.message); lg('checkAllOutcomes: '+e.message,'e'); }
-    finally { setChecking(false); }
-  }, [gh, token, cfg, onTokenExpired, load, lg]); // eslint-disable-line
 
   useEffect(() => { if (gh.token) load(); }, [gh.token, days]); // eslint-disable-line
 
@@ -532,8 +516,8 @@ export default function LogPane() {
         <button className="btn btn-g" onClick={load} disabled={loading} style={{ padding:'7px 14px', fontSize:11 }}>
           {loading?'⏳':'🔄 Refresh'}
         </button>
-        <button className="btn btn-g" onClick={() => runSignalMonitor()} disabled={checking} title="Check every open signal (all dates, not just this view) against current prices now" style={{ padding:'7px 14px', fontSize:11, background:'#f0fdf4', border:'1px solid #86efac', color:'#166534' }}>
-          {checking ? '⏳ Checking…' : `✅ Check Now${openSignalCount > 0 ? ' (' + openSignalCount + ')' : ''}`}
+        <button className="btn btn-g" onClick={() => runSignalMonitor()} title="Check every open signal (all dates, not just this view) against current prices now" style={{ padding:'7px 14px', fontSize:11, background:'#f0fdf4', border:'1px solid #86efac', color:'#166534' }}>
+          {`✅ Check Now${openSignalCount > 0 ? ' (' + openSignalCount + ')' : ''}`}
         </button>
       </div>
 

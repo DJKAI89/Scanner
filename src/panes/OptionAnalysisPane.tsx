@@ -60,7 +60,7 @@ export default function OptionAnalysisPane() {
     } catch (e) {
       setError(e.message); lg('Option analysis error: ' + e.message, 'e');
     } finally { setLoading(false); }
-  }, [accessToken, idx.key, idx.step, idx.lot, cfg, onTokenExpired, lg, updateBadge]); // eslint-disable-line
+  }, [accessToken, idx.key, idx.step, idx.lot, cfg, onTokenExpired, lg, updateBadge]);
 
   useEffect(() => { if (accessToken) load(); }, [filter, accessToken]); // eslint-disable-line
 

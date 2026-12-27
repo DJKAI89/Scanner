@@ -224,7 +224,7 @@ export default function HeatmapPane() {
     } finally {
       setLoading(false);
     }
-  }, [accessToken, allKeys, onTokenExpired, lg, updateBadge]); // eslint-disable-line
+  }, [accessToken, allKeys, onTokenExpired, lg, updateBadge]);
 
   useEffect(() => { if (accessToken) loadBase(); }, [accessToken]); // eslint-disable-line
 

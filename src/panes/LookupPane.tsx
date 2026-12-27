@@ -239,7 +239,7 @@ function OptionSuggestionCard({ pick, cfg, showTools = true }) {
 }
 
 export default function LookupPane() {
-  const { token, cfg, onTokenExpired, lg, stocks, fiiData, fiiInterp, adaptWeights, mlModels, confCalibration, pendingLookupSymbol, setPendingLookupSymbol, vixHistorySeries } = useApp();
+  const { token, cfg, onTokenExpired, lg, stocks, fiiInterp, adaptWeights, mlModels, confCalibration, pendingLookupSymbol, setPendingLookupSymbol, vixHistorySeries } = useApp();
   const [sym, setSym] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
