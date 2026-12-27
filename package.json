@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src --ext .js,.jsx,.tsx",
+    "lint": "eslint src scripts tests",
     "format": "prettier --write \"src/**/*.{js,jsx,tsx}\" \"scripts/**/*.mjs\"",
     "format:check": "prettier --check \"src/**/*.{js,jsx,tsx}\" \"scripts/**/*.mjs\"",
     "prepare": "husky",
@@ -38,13 +38,16 @@
     "eslint": "^9.0.0",
     "eslint-plugin-react": "^7.37.0",
     "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^17.15.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.0.8",
     "prettier": "^3.9.5",
-    "vite": "^5.4.0"
+    "typescript": "~5.6",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^6.4.6"
   },
   "engines": {
-    "node": ">=18.0.0",
+    "node": ">=20.0.0",
     "npm": ">=9.0.0"
   },
   "browserslist": [
