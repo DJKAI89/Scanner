@@ -142,7 +142,7 @@ function getCandles(instrKey, meta, token, force) {
 export default function LiveChart({
   instrKey = '',
   candles: seedCandles = [],
-  closes:  seedCloses  = [], // eslint-disable-line no-unused-vars
+  closes:  seedCloses  = [],
   entry  = 0,
   sl     = 0,
   target = 0,

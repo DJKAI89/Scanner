@@ -43,7 +43,7 @@ export default function ScanProgress({ title = 'Scanning', message = '', accent 
     const t0 = startedAt || Date.now(); // startedAt keeps the clock right after a page switch
     const id = setInterval(() => setSec(Math.floor((Date.now() - t0) / 1000)), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [startedAt]);
 
   // Which step are we on?
   let total = 0, idx = 0;
