@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { DEF } from '../constants/config';
 import { sanitiseGH, testGitHubConnection, pushLocalSettingsToGH } from '../services/settingsService';

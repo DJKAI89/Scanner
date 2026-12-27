@@ -2,12 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Spinner, ErrorBanner, EmptyState } from '../components/common.jsx';
 import { resolveAccessToken } from '../services/api';
-import { fmt, fmtC } from '../utils/formatters';
+import { fmt } from '../utils/formatters';
 import { getIST } from '../utils/marketTime';
 import { useMarketFeed } from '../hooks/useMarketFeed';
 import {
   getInstrumentKey, loadPortfolio, enrichPortfolioRows,
-  sortRows,
+  sortRows, loadPortfolioAiGuidance,
 } from '../services/portfolioService';
 
 export default function PortfolioPane() {
@@ -71,6 +71,15 @@ export default function PortfolioPane() {
 
   const returnPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
   const todayPct  = totalValue - todayPnl > 0 ? (todayPnl / (totalValue - todayPnl)) * 100 : 0;
+
+  // AI guidance: open scanner ideas sized against real exposure. Reloads when the set of holdings changes.
+  const [guidance, setGuidance] = useState(null);
+  const exposureKey = allKeys.join(',');
+  useEffect(() => {
+    let live = true;
+    loadPortfolioAiGuidance({ gh, mlModels, portfolioRows }).then(g => { if (live) setGuidance(g); });
+    return () => { live = false; };
+  }, [exposureKey, gh, mlModels]); // eslint-disable-line react-hooks/exhaustive-deps -- not on every price tick
 
   // Allocation: top 5 by value + "Others"
   const PALETTE = ['#3b82f6', '#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#94a3b8'];
@@ -235,6 +244,15 @@ export default function PortfolioPane() {
                 {wsConnected ? `⚡ Live P&L — ${allKeys.length} instruments streaming` : 'WebSocket connecting...'}
               </span>
               {updTime && <span style={{ marginLeft: 'auto', color: '#94a3b8' }}>{updTime}</span>}
+            </div>
+          )}
+
+          {guidance?.suggestions.length > 0 && (
+            <div className="pf-card" style={{ marginBottom: 10 }}>
+              <div className="pf-lbl">AI guidance · max {guidance.maxConcurrent} concurrent</div>
+              {guidance.suggestions.slice(0, 5).map(g => (
+                <div key={g.id} className="pf-sub">{g.symbol}: risk {g.suggestedRiskPct}% · daily stop {g.dailyStopPct}%</div>
+              ))}
             </div>
           )}
 

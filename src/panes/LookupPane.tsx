@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import MtfPanel, { GradePill } from '../components/MtfPanel.jsx';
-import { Spinner, ErrorBanner, StatCard, EmptyState } from '../components/common.jsx';
+import { ErrorBanner, StatCard, EmptyState } from '../components/common.jsx';
 import ScanProgress from '../components/ScanProgress';
 import FundamentalsTab from '../components/FundamentalsTab.jsx';
 import StockOptionsTab from '../components/StockOptionsTab.jsx';

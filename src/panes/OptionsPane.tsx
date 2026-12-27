@@ -1,7 +1,7 @@
 import RiskBanner from '../components/RiskBanner.jsx';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { Spinner, ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
+import { ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
 import ScanProgress from '../components/ScanProgress';
 import { resolveAccessToken } from '../services/api';
 import { fmt, fmtC, interpVIX } from '../utils/formatters';
@@ -9,7 +9,6 @@ import { getIST, getISTDate } from '../utils/marketTime';
 import { isWeeklyExpiryDay } from '../constants/config';
 import { useMarketFeed } from '../hooks/useMarketFeed';
 import { AccentCard, CardHeader, LevelsStrip, ProgressStat, MetricGrid, MetricMini, SignalTags, FooterNote, Banner, contextTags, KpiStrip, MtfTags } from '../components/cardKit';
-import Icon from '../components/Icon.jsx';
 import { ConfidenceBreakdown } from '../components/ConfidenceBreakdown';
 import { optionsStore, useScanStore, isFresh } from '../services/scanStore';
 import { StaleBadge, SortBar, StatusBadges, CompactBody, useLevelHits, markNew } from '../components/scanKit.jsx';
@@ -49,8 +48,6 @@ function OptionCard({ pick, cfg: cardCfg }) {
   const dc      = Math.abs(pick.delta || 0) >= 0.5 ? '#16a34a' : Math.abs(pick.delta || 0) >= 0.3 ? '#d97706' : '#dc2626';
   const ivc     = (pick.iv || 0) >= 35 ? '#dc2626' : (pick.iv || 0) >= 20 ? '#d97706' : '#16a34a';
   const minConf = cardCfg?.minOptConf || 65;
-  const slPct   = pick.entry > 0 ? ((pick.entry - pick.sl) / pick.entry * 100).toFixed(2) : 0;
-  const tgtPct  = pick.entry > 0 ? ((pick.tgt - pick.entry) / pick.entry * 100).toFixed(2) : 0;
   // Signed from the real prices (not from the action): a WATCH pick used to show the stop as + and the target as -.
   const slMove  = pick.entry > 0 ? (pick.sl  - pick.entry) / pick.entry * 100 : 0;
   const tgtMove = pick.entry > 0 ? (pick.tgt - pick.entry) / pick.entry * 100 : 0;
@@ -252,13 +249,13 @@ const prevAvgIVCache = { current: {} }, prevPCRCache = { current: {} };
 export default function OptionsPane() {
   const isDesktop = useIsDesktop();
   const {
-    token, cfg, marketStatus, lg, onTokenExpired, updateBadge, fiiInterp, fiiData, gh, adaptWeights, mlModels, confCalibration,
+    token, cfg, marketStatus, lg, onTokenExpired, updateBadge, fiiData, gh, adaptWeights, mlModels, confCalibration,
     activeTab, setScanning, setStatusDot, setStatusTxt, stocks, vixHistorySeries,
   } = useApp();
   const accessToken = resolveAccessToken(token);
   // Scan state lives in optionsStore (not component state) so the scan keeps
   // running and keeps its results when the user opens another page.
-  const { loading, error, groups, vix, progress, updTime, scanId: optionsScanId, marketCtxMap, lastScanAt, startedAt, hits } = useScanStore(optionsStore);
+  const { loading, error, groups, vix, progress, updTime, scanId: optionsScanId, lastScanAt, startedAt, hits } = useScanStore(optionsStore);
   const [filter, setFilter]     = useState('all');
   const [sortBy, setSortBy]     = useState('default');
   const setVix = (v) => optionsStore.set({ vix: v });

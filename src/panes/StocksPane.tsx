@@ -1,15 +1,15 @@
 import RiskBanner from '../components/RiskBanner.jsx';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
-import { Spinner, ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
+import { ErrorBanner, MarketClosedBanner, LastUpdated, StatCard, EmptyState } from '../components/common.jsx';
 import { picksStore, breakoutStore, useScanStore, isFresh } from '../services/scanStore';
 import { StaleBadge, SortBar, useLevelHits, markNew } from '../components/scanKit.jsx';
 import ScanProgress from '../components/ScanProgress';
 import StockCard from '../components/StockCard.jsx';
 import { PicksTable, useIsDesktop } from '../components/DataTables.jsx';
-import { fmt, interpVIX, fmtVol } from '../utils/formatters';
+import { interpVIX, fmtVol } from '../utils/formatters';
 import LiveChart from '../components/LiveChart';
-import { AccentCard, CardHeader, LevelsStrip, ProgressStat, SignalTags, WhyBox, contextTags, KpiStrip, riskFlags } from '../components/cardKit';
+import { AccentCard, CardHeader, LevelsStrip, SignalTags, WhyBox, contextTags, KpiStrip, riskFlags } from '../components/cardKit';
 import MtfPanel from '../components/MtfPanel.jsx';
 import { getIST } from '../utils/marketTime';
 import { useMarketFeed } from '../hooks/useMarketFeed.js';

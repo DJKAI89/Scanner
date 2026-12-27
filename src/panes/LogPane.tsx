@@ -4,7 +4,7 @@ import { Spinner, ErrorBanner, EmptyState, StatCard } from '../components/common
 import { isBullSignal, ghPatchSignal } from '../services/github';
 import {
   getSignalFeedKey, loadSignalLog,
-  resolveSignalsAgainstLivePrices, persistResolvedSignals, checkAllOutcomes as checkAllOutcomesService,
+  applyLivePrices, checkAllOutcomes as checkAllOutcomesService,
 } from '../services/logService';
 import { fmt, fmtWhen, fmtRs0 } from '../utils/formatters';
 import { groupCorrelated } from '../utils/signalGroups';
@@ -16,6 +16,7 @@ const STATUS_COLORS = {
   OPEN:       { bg:'#eff6ff', color:'#1d4ed8', border:'#bfdbfe' },
   TARGET_HIT: { bg:'#f0fdf4', color:'#16a34a', border:'#86efac' },
   SL_HIT:     { bg:'#fef2f2', color:'#dc2626', border:'#fca5a5' },
+  TIME_STOP:  { bg:'#fffbeb', color:'#b45309', border:'#fde68a' },
   EXPIRED:    { bg:'#f8fafc', color:'#64748b', border:'#e2e8f0' },
 };
 const EXIT_REASON_LABELS = {
@@ -32,7 +33,7 @@ const JournalCtx = React.createContext<(sig: any, patch: any) => Promise<void>>(
 // Analysis page can show paper-vs-real slippage and taken-vs-skipped results.
 function JournalBar({ sig }: { sig: any }) {
   const save = React.useContext(JournalCtx);
-  const closed = sig.status === 'TARGET_HIT' || sig.status === 'SL_HIT';
+  const closed = isClosed(sig);
   const [fe, setFe] = useState(sig.fillEntry != null ? String(sig.fillEntry) : '');
   const [fx, setFx] = useState(sig.fillExit != null ? String(sig.fillExit) : '');
   const [busy, setBusy] = useState(false);
@@ -77,6 +78,7 @@ function JournalBar({ sig }: { sig: any }) {
 }
 
 import { LogTable, useIsDesktop } from '../components/DataTables.jsx';
+import { isClosed, isWin } from '../services/outcome.js';
 
 function SignalRow({ sig, livePrice, marketOpen = true }) {
   const sc = STATUS_COLORS[sig.status] || STATUS_COLORS.OPEN;
@@ -338,6 +340,7 @@ function SignalGroup({ members, lastPrices, marketOpen }) {
         {cnt('OPEN') > 0 && chip(`${cnt('OPEN')} open`, '#fffbeb', '#b45309')}
         {cnt('TARGET_HIT') > 0 && chip(`${cnt('TARGET_HIT')} target hit`, '#f0fdf4', '#15803d')}
         {cnt('SL_HIT') > 0 && chip(`${cnt('SL_HIT')} SL hit`, '#fef2f2', '#b91c1c')}
+        {cnt('TIME_STOP') > 0 && chip(`${cnt('TIME_STOP')} time stop`, '#fffbeb', '#b45309')}
         {avgPnl != null && !(avgPnl === 0 && !marketOpen) && chip(`Avg P&L ${avgPnl >= 0 ? '+' : ''}${avgPnl.toFixed(2)}%`, avgPnl >= 0 ? '#f0fdf4' : '#fef2f2', avgPnl >= 0 ? '#15803d' : '#b91c1c')}
       </div>
       <div style={{ margin: '0 12px 10px', fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '4px 8px' }}>
@@ -369,12 +372,10 @@ export default function LogPane() {
   const [symQuery, setSymQuery]         = useState('');
   const isDesktop = useIsDesktop();
   const [days, setDays]               = useState(1);
-  const [wsResolved, setWsResolved]   = useState(0);
   const updateJournal = useCallback(async (sig: any, patch: any) => {
     await ghPatchSignal(gh, sig.date, sig.id, patch);
     setSignals((prev: any[]) => prev.map(x => (x.id === sig.id ? { ...x, ...patch } : x)));
   }, [gh]);
-  const resolvedRef = useRef(new Set());
 
   // Collect ALL open signal instrument keys (stocks + options)
   const openSignals = useMemo(() => signals.filter(s => s.status==='OPEN'), [signals]);
@@ -394,20 +395,7 @@ export default function LogPane() {
     const istDate = getISTDate();
     const istTime = new Date().toLocaleTimeString('en-IN', { timeZone:'Asia/Kolkata', hour12:false });
 
-    const { updated, changed, newlyResolved, touchedIds } = resolveSignalsAgainstLivePrices(
-      signals, lastPrices, resolvedRef.current, istDate, istTime, cfg
-    );
-    if (newlyResolved.length) {
-      newlyResolved.forEach(id => resolvedRef.current.add(id));
-      setWsResolved(n => n + newlyResolved.length);
-    }
-    setSignals(updated);
-
-    if (changed) {
-      persistResolvedSignals(gh, updated, new Set(touchedIds), lg, (date, newSha) => {
-        setSigShaMap(m => ({ ...m, [date]: newSha }));
-      });
-    }
+    setSignals(applyLivePrices(signals, lastPrices).updated);
   }, [lastPrices, wsConnected, cfg]); // eslint-disable-line
 
   const load = useCallback(async () => {
@@ -416,7 +404,6 @@ export default function LogPane() {
       const { signals: all, shaMap } = await loadSignalLog({ gh, days, lg, updateBadge });
       setSignals(all);
       setSigShaMap(prev => ({ ...prev, ...shaMap })); // preserve existing SHAs + add new ones
-      resolvedRef.current.clear();
     } catch(e) { setError(e.message); lg('Log error: '+e.message,'e'); }
     finally { setLoading(false); }
   }, [gh, days, updateBadge, lg]);
@@ -443,8 +430,8 @@ export default function LogPane() {
   // Derive stats from filtered signals — auto-updates when WS resolves or dropdown changes
   const stats = useMemo(() => {
     if (!filtered.length) return null;
-    const closed  = filtered.filter(s => s.status==='TARGET_HIT' || s.status==='SL_HIT');
-    const hits    = filtered.filter(s => s.status==='TARGET_HIT').length;
+    const closed  = filtered.filter(s => isClosed(s));
+    const hits    = filtered.filter(s => isWin(s)).length;
     const winRate = closed.length ? Math.round(hits / closed.length * 100) : null;
     return {
       total:   filtered.length,
@@ -459,14 +446,14 @@ export default function LogPane() {
 
   // Live calibration: closed signals grouped by logged score bucket. Higher buckets should win more.
   const calibration = useMemo(() => {
-    const closed = filtered.filter(s => s.status==='TARGET_HIT' || s.status==='SL_HIT');
+    const closed = filtered.filter(s => isClosed(s));
     const build = (getScore: (s: any) => number | null) => {
       const edges = [0, 50, 60, 70, 80, 101];
       const rows: { label: string; n: number; wr: number }[] = [];
       for (let i = 0; i < edges.length - 1; i++) {
         const part = closed.filter(s => { const v = getScore(s); return v != null && v >= edges[i] && v < edges[i + 1]; });
         if (!part.length) continue;
-        const wins = part.filter(s => s.status==='TARGET_HIT').length;
+        const wins = part.filter(s => isWin(s)).length;
         rows.push({ label: i === edges.length - 2 ? `${edges[i]}%+` : `${edges[i]}–${edges[i + 1]}%`, n: part.length, wr: Math.round(wins / part.length * 100) });
       }
       return rows;
@@ -519,11 +506,6 @@ export default function LogPane() {
         <div style={{ background: BANNER.bg, border: `1px solid ${BANNER.bd}`, borderRadius: 8, padding: '8px 12px', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5 }}>
           <div style={{ width: 7, height: 7, borderRadius: '50%', background: BANNER.dot, flexShrink: 0 }} />
           <span style={{ fontWeight: 600, color: BANNER.fg, lineHeight: 1.45 }}>{bannerText}</span>
-          {wsResolved > 0 && (
-            <span style={{ marginLeft: 'auto', background: '#dcfce7', color: '#15803d', fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 10, whiteSpace: 'nowrap' }}>
-              ⚡ {wsResolved} resolved this session
-            </span>
-          )}
         </div>
       )}
 
@@ -538,6 +520,7 @@ export default function LogPane() {
           <option value="OPEN">Open ⚡</option>
           <option value="TARGET_HIT">Target Hit ✅</option>
           <option value="SL_HIT">SL Hit ❌</option>
+          <option value="TIME_STOP">Time Stop</option>
           <option value="EXPIRED">Expired</option>
         </select>
         <select value={typeFilter} onChange={e=>setTypeFilter(e.target.value)} className="log-filter-select">

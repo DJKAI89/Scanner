@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { Spinner, ErrorBanner, EmptyState } from '../components/common.jsx';
 import { loadAnalysisData, avgOf } from '../services/analysisService';
+import { isWin, isLoss } from '../services/outcome.js';
 
 // ── helpers ───────────────────────────────────────────────────
 const pct   = v => v === null ? '—' : v + '%';
@@ -198,8 +199,8 @@ function RHistogram({ buckets }) {
     <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 90, padding: '4px 2px' }}>
       {buckets.map(b => {
         const h = Math.max(3, (b.t / max) * 74);
-        const isLoss = b.label.startsWith('<') || b.label.startsWith('-1');
-        const color = isLoss ? '#ef4444' : b.label.startsWith('0') ? '#f59e0b' : '#10b981';
+        const neg = b.label.startsWith('<') || b.label.startsWith('-1');
+        const color = neg ? '#ef4444' : b.label.startsWith('0') ? '#f59e0b' : '#10b981';
         return (
           <div key={b.label} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
             <div style={{ fontSize: 10, fontWeight: 800, color: '#0f172a' }}>{b.t}</div>
@@ -244,8 +245,8 @@ function Leaderboard({ items }) {
 // ── DayDetailPopup ───────────────────────────────────────────────────────────
 function DayDetailPopup({ date, signals, onClose }) {
   if (!date) return null;
-  const hits   = signals.filter(s => s.status === 'TARGET_HIT');
-  const losses = signals.filter(s => s.status === 'SL_HIT');
+  const hits   = signals.filter(s => isWin(s));
+  const losses = signals.filter(s => isLoss(s));
   const total  = hits.length + losses.length;
   const wr2    = total ? Math.round(hits.length / total * 100) : 0;
   const wrColor = wr2 >= 55 ? '#10b981' : wr2 >= 35 ? '#f59e0b' : '#ef4444';
@@ -258,7 +259,7 @@ function DayDetailPopup({ date, signals, onClose }) {
   const fmtT = t => (t||'').slice(0,5);
 
   function SigRow({ s }) {
-    const hit = s.status==='TARGET_HIT';
+    const hit = isWin(s);
     const c   = hit ? '#10b981' : '#ef4444';
     const p   = s.pnlPct!=null ? (s.pnlPct>=0?'+':'')+Number(s.pnlPct).toFixed(1)+'%' : '—';
     return (
@@ -477,7 +478,7 @@ function SignalFeed({ signals }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
       {signals.map((s, i) => {
-        const hit = s.status === 'TARGET_HIT';
+        const hit = isWin(s);
         const pnl = s.pnlPct != null ? (s.pnlPct >= 0 ? '+' : '') + s.pnlPct.toFixed(1) + '%' : '—';
         const c   = hit ? '#10b981' : '#ef4444';
         const entryTime = [s.date, (s.time||'').slice(0,5)].filter(Boolean).join(' · ');
@@ -640,7 +641,7 @@ function ConfBandCompare({ closed, mlSnapshots }) {
     return <div style={{ fontSize: 12, color: '#64748b' }}>Appears after the first retrain with the new training logic (nothing to compare yet).</div>;
   }
   const bands = [[0, 50], [50, 60], [60, 70], [70, 80], [80, 101]];
-  const stat = (list) => ({ n: list.length, wr: list.length ? Math.round((list.filter((x) => x.status === 'TARGET_HIT').length / list.length) * 100) : null });
+  const stat = (list) => ({ n: list.length, wr: list.length ? Math.round((list.filter((x) => isWin(x)).length / list.length) * 100) : null });
   const before = closed.filter((x) => String(x.date) < cutoff);
   const after = closed.filter((x) => String(x.date) >= cutoff);
   const cell = (st) => (st.n ? <span><b>{st.wr}%</b> <span style={{ color: '#64748b' }}>({st.n})</span></span> : <span style={{ color: '#94a3b8' }}>—</span>);
@@ -680,7 +681,7 @@ function MlHistory({ mlSnapshots }) {
 
 // ── Main component ────────────────────────────────────────────
 export default function AnalysisPane() {
-  const { gh, cfg, updateBadge, lg, mlModels, mlSnapshots } = useApp();
+  const { gh, updateBadge, lg, mlModels, mlSnapshots } = useApp();
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
   const [data,    setData]    = useState(null);

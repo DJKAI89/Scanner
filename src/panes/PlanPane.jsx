@@ -24,6 +24,7 @@ const STATUS_CHIP = {
   OPEN:       { label: 'Open',   bg: '#e0e7ff', c: '#4338ca' },
   TARGET_HIT: { label: 'Target', bg: '#dcfce7', c: '#15803d' },
   SL_HIT:     { label: 'SL hit', bg: '#fee2e2', c: '#b91c1c' },
+  TIME_STOP:  { label: 'Time stop', bg: '#fef3c7', c: '#b45309' },
   EXPIRED:    { label: 'Expired', bg: '#f1f5f9', c: '#64748b' },
 };
 
