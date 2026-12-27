@@ -52,7 +52,9 @@ export async function loadBars(key, tf, token, onExp, { ttl, days } = {}) {
   }
   const bars = merge(hist, today);
   bars.intraErr = intraErr;
+  cache.delete(ck);
   cache.set(ck, { at: Date.now(), bars });
+  if (cache.size > 300) cache.delete(cache.keys().next().value); // bounded
   return bars;
 }
 
