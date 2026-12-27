@@ -157,5 +157,5 @@ if (Object.keys(frames).length < 30) throw new Error('Too few stocks downloaded 
 const out = analyze({ frames, niftyRows: nifty, names, universeLabel: UNIVERSE === 'fo' ? 'F&O stocks' : `Top ${uni.length} NSE stocks by turnover (today's list)` });
 console.log(`Analysed: ${out.stocks} stocks, ${out.trades} trades, ${out.working} working strategy/exit pairs, ${Math.round((Date.now() - t0) / 1000)}s`);
 if (process.env.DRY) { console.log(JSON.stringify(out.system.metrics)); process.exit(0); }
-await ghPut('swing-lab/results.json', out);
+await ghPut('swing-lab/results.json', { schema: 1, ...out });
 console.log('Saved swing-lab/results.json');

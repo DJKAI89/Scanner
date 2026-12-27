@@ -15,13 +15,6 @@ const LOOKBACK_DAYS = (_lb === '' || _lb === 'all' || _lb === '0' || !Number.isF
 // ═══════════════════════════════════════════════════════════════════
 // CONFIGURATION VALIDATION
 // ═══════════════════════════════════════════════════════════════════
-const config = {
-  GH_TOKEN,
-  GH_USER,
-  GH_REPO,
-  SCANNER_USER_ID,
-  LOOKBACK_DAYS,
-};
 
 const missingConfig = [];
 if (!GH_TOKEN) missingConfig.push('AI_GH_TOKEN (required: GitHub personal access token with repo:contents:read/write)');
