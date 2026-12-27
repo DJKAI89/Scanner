@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { isClosed, isWin } from '../src/services/outcome.js';
 
 const GH_TOKEN = process.env.AI_GH_TOKEN || process.env.GH_TOKEN || '';
 const GH_USER = process.env.GH_USER || '';
@@ -240,8 +241,8 @@ async function readUserSignals(userId) {
         const f = await ghFetch(`signal-logs/${userId}/shadow/${n}`);
         const p = f && decodeContent(f.content);
         const rows = p?.signals || [];
-        stillOpen += rows.filter((x) => x.status !== 'TARGET_HIT' && x.status !== 'SL_HIT').length;
-        shadow.push(...rows.filter((x) => x.status === 'TARGET_HIT' || x.status === 'SL_HIT').map((x) => ({ ...x, shadow: true })));
+        stillOpen += rows.filter((x) => !isClosed(x)).length;
+        shadow.push(...rows.filter((x) => isClosed(x)).map((x) => ({ ...x, shadow: true })));
       }
       console.log(`  Shadow log: ${names.length} day file(s) · ${shadow.length} resolved rows used · ${stillOpen} not resolved yet (skipped until they hit target/stop)`);
     } else {
@@ -316,7 +317,7 @@ async function main() {
       const signals = [...real, ...shadow];
       console.log(`  Loaded ${real.length} real + ${shadow.length} resolved shadow signals`);
 
-      const closed = signals.filter((s) => s.status === 'TARGET_HIT' || s.status === 'SL_HIT');
+      const closed = signals.filter((s) => isClosed(s));
       if (closed.length < 10) {
         console.log(`⏭️ Skip ${userId}: only ${closed.length} closed signals (need ≥10)`);
         skipped++;
@@ -330,7 +331,7 @@ async function main() {
         const expiredCount = signals.filter((s) => s.status === 'EXPIRED').length;
         const optClosed = closed.filter((s) => s.type === 'OPTION');
         const optMissingGreeks = optClosed.filter((s) => s.delta == null && s.iv == null).length;
-        const winRate = (closed.filter((s) => s.status === 'TARGET_HIT').length / closed.length * 100).toFixed(0);
+        const winRate = (closed.filter((s) => isWin(s)).length / closed.length * 100).toFixed(0);
         console.log(`  Data quality: ${closed.length} closed (${winRate}% win rate), ${expiredCount} expired (excluded), ${optClosed.length} option signals (${optMissingGreeks} missing greeks)`);
         if (optClosed.length > 5 && optMissingGreeks / optClosed.length > 0.5) {
           console.log(`  ⚠️ Over half of option signals are missing delta/iv — option model quality will be degraded until logging captures greeks.`);

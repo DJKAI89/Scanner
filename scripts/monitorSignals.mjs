@@ -9,8 +9,10 @@
 // signal-logs/ (same pattern as scripts/train-ai-model.mjs) — no per-user
 // secret needed.
 import { evaluateSignalExit, setMarketHolidays, tradingDaysBetween } from '../src/services/tradeManagement.js';
-import { isBullSignal } from '../src/services/github.js';
+import { replayCandles, replayWindow, sortCandles } from '../src/services/replay.js';
+import { normalizeQuoteMap } from '../src/utils/quotes.js';
 import { snapshotChains } from './snapshotChains.mjs';
+import { isWin, isLoss } from '../src/services/outcome.js';
 
 const GH_API = 'https://api.github.com';
 const gh = { token: process.env.GH_TOKEN, user: process.env.GH_USER, repo: process.env.GH_REPO };
@@ -18,8 +20,8 @@ const upstoxToken = process.env.UPSTOX_ACCESS_TOKEN;
 const fixedUid = process.env.GH_USER_ID ? process.env.GH_USER_ID.replace(/[^a-zA-Z0-9_-]/g, '_') : null;
 
 function computeLogStats(signals) {
-  const hits = signals.filter((s) => s.status === 'TARGET_HIT').length;
-  const sls = signals.filter((s) => s.status === 'SL_HIT').length;
+  const hits = signals.filter((s) => isWin(s)).length;
+  const sls = signals.filter((s) => isLoss(s)).length;
   const open = signals.filter((s) => s.status === 'OPEN').length;
   const closed = hits + sls;
   return { total: signals.length, hits, sls, open, winRate: closed ? Math.round(hits / closed * 100) : null };
@@ -92,7 +94,7 @@ async function fetchQuotes(keys) {
   const r = await fetch(url, { headers: { Authorization: `Bearer ${upstoxToken}`, Accept: 'application/json' } });
   if (!r.ok) return {};
   const d = await r.json();
-  return d?.data || {};
+  return normalizeQuoteMap(d?.data || {});
 }
 
 function todayIST() {
@@ -134,25 +136,15 @@ function describeSignal(s) {
   return s.type === 'OPTION' ? `${s.stock || s.sym} ${s.strike || ''} ${s.optType || ''}`.trim() : (s.stock || s.sym);
 }
 async function notifyClosed(before, after) {
-  const label = { TARGET_HIT: '✅ Target hit', SL_HIT: '🛑 Stop hit', EXPIRED: '⌛ Expired' }[after.status];
+  const label = { TARGET_HIT: '✅ Target hit', SL_HIT: '🛑 Stop hit', TIME_STOP: '⏱ Time stop', EXPIRED: '⌛ Expired' }[after.status];
   if (!label) return;
   const pnl = typeof after.pnlPct === 'number' ? ` ${after.pnlPct > 0 ? '+' : ''}${after.pnlPct.toFixed(1)}%` : '';
   await sendTelegram(`${label}: ${describeSignal(before)}${pnl}\nEntry ${before.entry} → exit ${after.exitPrice ?? '—'}`);
 }
 
-// ── Intraday outcome labels ─────────────────────────────────────
-// The last traded price can miss a target or stop that was touched between two checks. Replaying the
-// 5-minute candles since entry finds what was really hit first. Inside one candle the order is not
-// known, so the adverse side is applied first (a stop wins over a target in the same candle).
+// ── Intraday outcome labels: candle replay lives in src/services/replay.js ──
 const IST_OFFSET_MS = 330 * 60000;
 const istDate = (ms) => new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10);
-const istTime = (ms) => new Date(ms + IST_OFFSET_MS).toISOString().slice(11, 19);
-const entryEpoch = (s) => {
-  const t = String(s.time || '09:15');
-  const hhmmss = t.length === 5 ? t + ':00' : t;
-  const ms = Date.parse(`${s.date}T${hhmmss}+05:30`);
-  return Number.isFinite(ms) ? ms : 0;
-};
 const MAX_CANDLE_KEYS_PER_RUN = 150;
 const candleCache = new Map();
 let candleCalls = 0;
@@ -177,45 +169,10 @@ async function fetchCandles5m(key, fromDate, toDate) {
       rows = rows.concat(d?.data?.candles || []);
     } catch (_) { /* try next */ }
   }
-  // [ts, o, h, l, c, v, oi] newest-first -> oldest-first, de-duplicated
-  const seen = new Set();
-  const asc = rows.filter((c) => !seen.has(c[0]) && seen.add(c[0])).sort((a, b) => Date.parse(a[0]) - Date.parse(b[0]));
+  const asc = sortCandles(rows);
   candleCache.set(ck, asc);
   await new Promise((res) => setTimeout(res, 120)); // stay well inside Upstox rate limits
   return asc;
-}
-
-// Walks the candles with evaluateSignalExit so partial targets, break-even and trailing stops behave
-// exactly as in live monitoring. Returns { state, closed }.
-function replayCandles(sig, candles) {
-  let state = sig;
-  const isBuy = isBullSignal(sig);
-  const startAt = entryEpoch(sig);
-  for (const c of candles) {
-    const start = Date.parse(c[0]);
-    if (!Number.isFinite(start) || start < startAt) continue;   // skip the candle the signal was born in
-    const hi = +c[2], lo = +c[3];
-    if (!(hi > 0) || !(lo > 0)) continue;
-    const d = istDate(start), t = istTime(start + 5 * 60000);
-    const feed = (price) => {
-      const r = evaluateSignalExit(state, price, d, t, {});
-      if (!r) return null;
-      state = { ...state, ...r };
-      return r.status ? r : null;
-    };
-    const adverse = isBuy ? lo : hi;
-    const effSL = state.trailSL != null ? state.trailSL : state.sl;
-    const stopHit = effSL > 0 && (isBuy ? adverse <= effSL : adverse >= effSL);
-    if (feed(stopHit ? effSL : adverse)) return { state, closed: true };      // exit at the stop level, not the wick
-    const fav = isBuy ? hi : lo;
-    // Every target level, nearest first (T1, T2, T3 and the single `target` of older signals).
-    const levels = [...new Set([state.targetT1, state.targetT2, state.targetT3, state.target].filter((v) => v > 0))]
-      .sort((a, b) => (isBuy ? a - b : b - a));
-    for (const lvl of levels) {
-      if (isBuy ? fav >= lvl : fav <= lvl) { if (feed(lvl)) return { state, closed: true }; }
-    }
-  }
-  return { state, closed: false };
 }
 
 // Shared by real and shadow signals: candle replay first, then the live price (time stops, expiry,
@@ -226,10 +183,7 @@ async function resolveSignals(signals, today, now, quotes, { notify, tag, uid })
   const calDays = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
   // An old signal is judged on the candles of ITS OWN window (entry day .. hold budget + a week), never on
   // today's price. Otherwise a months-old signal would be labelled win/loss by where the stock is now.
-  const toDateFor = (s) => {
-    const cap = new Date(Date.parse(s.date + 'T00:00:00Z') + ((s.holdDays || 3) + 7) * 86400000).toISOString().slice(0, 10);
-    return cap < today ? cap : today;
-  };
+  const toDateFor = (s) => replayWindow(s, today).to;
   const isStale = (s) => {
     const age = s.type === 'OPTION' ? calDays(s.date, today) : tradingDaysBetween(s.date, today);
     return age > (s.holdDays || 3) + 2;
@@ -260,7 +214,7 @@ async function resolveSignals(signals, today, now, quotes, { notify, tag, uid })
     if (!result) {
       const ltp = quotes[key]?.last_price ?? null;
       if (ltp || (s.type === 'OPTION' && s.expiry && today > s.expiry)) {
-        const r = evaluateSignalExit(state, ltp ?? s.entry, today, now, {});
+        const r = evaluateSignalExit(state, ltp ?? s.entry, today, now, { noQuote: !ltp });
         if (r) { state = { ...state, ...r }; if (r.status) result = state; }
       }
     }
