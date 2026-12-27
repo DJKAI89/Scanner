@@ -13,4 +13,5 @@ test('monitor labels outcomes from intraday candles (stop wins a tie, exits at t
   assert.equal(line('TARGET_HIT_CASE')[1], 'TARGET_HIT');
   assert.equal(line('BOTH_SAME_CANDLE')[1], 'SL_HIT', 'adverse side first inside one candle');
   assert.equal(line('UNTOUCHED')[1], 'OPEN');
+  assert.equal(line('QUOTE_ONLY')[1], 'SL_HIT', 'ISIN-keyed signal resolves from a symbol-keyed quote');
 });
