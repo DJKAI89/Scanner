@@ -17,7 +17,7 @@ import config
 from utils.data_fetcher import _load_or_fetch
 from utils.preprocessor  import preprocess_nse_df
 from utils.regime_detector import detect_regime, apply_regime_confidence
-from utils.pattern_detector import detect_patterns, combine_regime_patterns
+from utils.pattern_detector import detect_patterns
 from utils import model_registry
 
 from models.lstm      import lstm
