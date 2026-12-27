@@ -16,13 +16,14 @@ import { setMarketHolidays } from '../services/tradeManagement';
   });
   localStorage.setItem('scanner_migrated_v1', '1');
 })();
-import { interpretFIIDII, computeVixPercentile } from '../services/technical';
-import { pullSettingsFromGH, pushSettingsToGH, ghReadMultipleDays, ghMigrateIfNeeded, ghReadIndex, ghReadDay, ghWriteDay, pullAiModelFromGH, pushAiModelToGH, appendAiHistoryToGH, pullAiHistoryFromGH, pullVixHistoryFromGH, pushVixHistoryToGH } from '../services/github';
-import { evaluateSignalExit } from '../services/tradeManagement';
+import { interpretFIIDII } from '../services/technical';
+import { pullSettingsFromGH, ghReadMultipleDays, ghMigrateIfNeeded, ghReadIndex, ghReadDay, ghWriteDay, pullAiModelFromGH, pushAiModelToGH, appendAiHistoryToGH, pullAiHistoryFromGH, pullVixHistoryFromGH, pushVixHistoryToGH } from '../services/github';
 import { fetchQ, resolveAccessToken } from '../services/api';
 import { syncUpstoxTokenToGithub } from '../services/githubSecretSync';
 import { trainSignalMlModels, buildModelSnapshot, setLivePickSegments } from '../services/mlRanking';
 import { computeConfCalibration, computeAdaptWeights } from '../services/learnedAdjust';
+import { isClosed, isWin } from '../services/outcome.js';
+import { resolveOpenSignal } from '../services/monitorEngine.js';
 
 const AppContext = createContext(null);
 
@@ -362,17 +363,15 @@ export function AppProvider({ children }) {
         const days = savedDays === 60 ? 0 : savedDays;                 // 60 was the old default and is now treated as "every day"
         const signals = await ghReadMultipleDays(g, days > 0 ? days : 36500);
         if (!signals?.length) { setMlModels(null); localStorage.removeItem('scanner_ml_models'); return; }
-        const closed = signals.filter(s => !s.planned && (s.status === 'TARGET_HIT' || s.status === 'SL_HIT'));
+        const closed = signals.filter(s => !s.planned && (isClosed(s)));
         if (closed.length < 10) { setMlModels(null); localStorage.removeItem('scanner_ml_models'); lg(`Calibration: need 10+ closed signals, have ${closed.length}`, 'w'); return; }
         // Browser-safe mode:
         // Use cached/remote AI model and avoid heavy on-page retraining that can freeze UI.
-        let activeModels = null;
         const remoteModel = await pullAiModelFromGH(g).catch(() => null);
         if (remoteModel?.version) {
           const prevComputedAt = (() => {
             try { return JSON.parse(localStorage.getItem('scanner_ml_models') || 'null')?.computedAt; } catch (_) { return null; }
           })();
-          activeModels = remoteModel;
           setMlModels(remoteModel);
           localStorage.setItem('scanner_ml_models', JSON.stringify(remoteModel));
           lg('ML ranker loaded from GitHub', 'o');
@@ -406,14 +405,12 @@ export function AppProvider({ children }) {
             try { return JSON.parse(localStorage.getItem('scanner_ml_models') || 'null'); } catch (_) { return null; }
           })();
           if (cachedModel?.version) {
-            activeModels = cachedModel;
             setMlModels(cachedModel);
             lg('ML ranker loaded from local cache', 'o');
           } else if (closed.length <= 25) {
             // Only allow a tiny fallback training pass in-browser for small datasets.
             const trainedModels = trainSignalMlModels(closed.slice(-25));
             if (trainedModels) {
-              activeModels = trainedModels;
               setMlModels(trainedModels);
               localStorage.setItem('scanner_ml_models', JSON.stringify(trainedModels));
               const snap = buildModelSnapshot(trainedModels);
@@ -465,7 +462,7 @@ export function AppProvider({ children }) {
       lg(`adaptWeights(${withInds.length} signals) STOCK: ${topStock || 'accumulating'} OPT: ${topOpt || 'accumulating'}`, 'o');
 
     } catch(e) { lg('loadConfCalibration: ' + e.message, 'w'); }
-  }, [gh, lg]);
+  }, [gh, lg]); // eslint-disable-line react-hooks/exhaustive-deps -- mlSnapshots.length is read once at load
 
   // ── Global Signal Monitor — runs every 60s regardless of active page ──
   // Checks ALL open signals against live prices and resolves TARGET_HIT / SL_HIT
@@ -543,54 +540,41 @@ export function AppProvider({ children }) {
         pendingByDate[s._date].push(s);
       }
 
-      for (const [date, pending] of Object.entries(pendingByDate)) {
+      for (const date of Object.keys(pendingByDate)) {
         const { signals: daySigs, sha } = dayMap[date];
         let changed = false;
 
-        const updated = daySigs.map(s => {
-          // Already closed — skip entirely, no lookup needed
-          if (s.status !== 'OPEN') return s;
-
+        const closedNow = [];
+        const updated = [];
+        for (const s of daySigs) {
           const instrK = s.instrKey || s.key;
           const sigId  = s.id || instrK + '_' + s.date + '_' + s.time;
+          if (s.status !== 'OPEN' || resolvedSigIds.current.has(sigId)) { updated.push(s); continue; }
+          const next = await resolveOpenSignal(s, {
+            ltp: quotes[instrK]?.last_price ?? null, today: getISTDate(), now, cfg, token: accessToken,
+          });
+          if (next.status !== 'OPEN') { changed = true; closedNow.push({ s, result: next, sigId }); }
+          else if (next !== s && (next.partials || next.trailSL != null || next.beActive)) changed = true;
+          updated.push(next);
+        }
 
-          // Already resolved this session — leave as-is in file (will be written on next full check)
-          if (resolvedSigIds.current.has(sigId)) return s;
-
-          const istToday = getISTDate();
-          const ltp = quotes[instrK]?.last_price ?? null;
-          // Option-expiry / time-stop checks inside the evaluator fire even with no live
-          // quote at all (expired contracts often stop returning one) — but everything
-          // else needs a real ltp, so only skip out here for the price-dependent checks.
-          const isExpiryOrTimeOnly = !ltp;
-          if (isExpiryOrTimeOnly) {
-            const expiredNow = s.type === 'OPTION' && s.expiry && istToday > s.expiry;
-            if (!expiredNow) return s; // no quote and not past expiry — nothing to do
-          }
-
-          const result = evaluateSignalExit(s, ltp ?? s.entry, istToday, now, cfg);
-          if (!result) return s;
-
-          if (result.status) {
-            // Terminal close (TARGET_HIT / SL_HIT / EXPIRED)
-            const isWin = result.status === 'TARGET_HIT';
-            const label = result.exitReason === 'EXPIRY' ? '⌛ EXPIRED' : result.exitReason === 'TIME_STOP' ? '⏱ TIME STOP' : result.exitReason === 'TRAIL_STOP' ? '📈 TRAIL STOP' : isWin ? '🎯 TARGET HIT' : '❌ SL HIT';
-            lg(`${label}: ${s.stock || s.sym} @ ₹${result.exitPrice ?? '—'} (blended ${result.pnlPct ?? 0}%)`, isWin ? 'o' : 'w');
-            if (result.exitReason !== 'EXPIRY' || result.exitPrice != null) {
-              showToast(`${label.split(' ').slice(1).join(' ')}: ${s.stock || s.sym} ${result.pnlPct != null ? (result.pnlPct>=0?'+':'')+result.pnlPct+'%' : ''}`, isWin ? '#16a34a' : '#dc2626', 8000);
-            }
-            resolvedSigIds.current.add(sigId);
-            changed = true; totalResolved++;
-            return { ...s, ...result };
-          }
-
-          // Non-terminal update — partial exit recorded and/or trailing stop ratcheted,
-          // still OPEN. Persist so it survives a refresh, but don't mark as resolved.
-          if (result.partials || result.trailSL != null || result.beActive) changed = true;
-          return { ...s, ...result };
-        });
-
-        if (changed) await ghWriteDay(g, updated, sha, date).catch(() => {});
+        if (!changed) continue;
+        const newSha = await ghWriteDay(g, updated, sha, date).catch(() => null);
+        if (!newSha) {
+          // Not saved: keep the signals pending and retry next cycle.
+          lg(`Signal monitor: ⚠ could not save ${date} to GitHub — will retry`, 'w');
+          if (closedNow.length) showToast(`Signal log save failed (${date}) — will retry`, '#b45309', 8000);
+          continue;
+        }
+        for (const { s, result, sigId } of closedNow) {
+          resolvedSigIds.current.add(sigId);
+          totalResolved++;
+          const won = isWin(result);
+          const label = result.status === 'EXPIRED' ? '⌛ EXPIRED' : result.status === 'TIME_STOP' ? '⏱ TIME STOP'
+            : result.status === 'TARGET_HIT' ? '🎯 TARGET HIT' : '❌ SL HIT';
+          lg(`${label}: ${s.stock || s.sym} @ ₹${result.exitPrice ?? '—'} (blended ${result.pnlPct ?? '—'}%)`, won ? 'o' : 'w');
+          showToast(`${label.split(' ').slice(1).join(' ')}: ${s.stock || s.sym} ${result.pnlPct != null ? (result.pnlPct >= 0 ? '+' : '') + result.pnlPct + '%' : ''}`, won ? '#16a34a' : '#dc2626', 8000);
+        }
       }
 
       const remaining = pendingSigs.length - totalResolved;
