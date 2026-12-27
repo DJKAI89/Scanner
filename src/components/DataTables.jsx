@@ -124,7 +124,7 @@ export function OptionsTable({ picks, renderCard, keyOf }) {
   );
 }
 
-const OUT = { OPEN: ['Open', 'bl'], TARGET_HIT: ['Target hit', 'up'], SL_HIT: ['Stop hit', 'dn'], EXPIRED: ['Expired', 'nt'] };
+const OUT = { OPEN: ['Open', 'bl'], TARGET_HIT: ['Target hit', 'up'], SL_HIT: ['Stop hit', 'dn'], TIME_STOP: ['Time stop', 'am'], EXPIRED: ['Expired', 'nt'] };
 
 /** Signal Log: one row per signal with an outcome badge; row expands to the full signal card. */
 export function LogTable({ signals, renderRow, pnlOf }) {

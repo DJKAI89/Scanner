@@ -3,7 +3,7 @@ import { fmt, fmtVol } from '../utils/formatters';
 import { getSignalStrength } from '../services/technical';
 import { calculatePositionSize } from '../services/tradeManagement';
 import {
-  AccentCard, CardHeader, VerdictRow, LevelsStrip, StatusTag,
+  AccentCard, CardHeader, LevelsStrip, StatusTag,
   MetricGrid, MetricMini, ProgressStat, TargetTiers, SignalTags, Banner, FooterNote,
   contextTags, KpiStrip, riskFlags,
 } from './cardKit';

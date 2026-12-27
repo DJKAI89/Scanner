@@ -364,7 +364,7 @@ export default function LiveChart({
       let t = p.time;
       if (t && typeof t === 'object') t = `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
       const row = t ? rowsRef.current.get(t) : null;
-      box.innerHTML = legendHtml(row || lastRowRef.current, intraRef.current);
+      renderLegend(box, row || lastRowRef.current, intraRef.current);
     });
 
     return () => { chart.remove(); chartRef.current = null; sRef.current = {}; linesRef.current = []; appliedRef.current = { key: '', times: [] }; };
@@ -383,7 +383,7 @@ export default function LiveChart({
       ['candle', 'vol', 'e9', 'e21', 'e50', 'e200', 'bull', 'bear'].forEach(k => S[k].setData([]));
       appliedRef.current = { key: '', times: [] };
       lastRowRef.current = null;
-      if (legendRef.current) legendRef.current.innerHTML = '';
+      if (legendRef.current) legendRef.current.replaceChildren();
       return;
     }
     const key = `${instrKey}|${selInterval}`;
@@ -412,8 +412,8 @@ export default function LiveChart({
       else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 60), to: n + 3 + (selInterval === 'day' && forecast ? (forecast[0]?.rows?.length || 0) : 0) });
     }
     appliedRef.current = { key, times: b.times };
-    if (legendRef.current) legendRef.current.innerHTML = legendHtml(lastRowRef.current, isIntra);
-  }, [merged, ind, isIntra, instrKey, selInterval, clean]);
+    if (legendRef.current) renderLegend(legendRef.current, lastRowRef.current, isIntra);
+  }, [merged, ind, isIntra, instrKey, selInterval, clean]); // eslint-disable-line react-hooks/exhaustive-deps -- forecast only sets the first zoom
 
   // Target / Entry / Stop-loss price lines
   useEffect(() => {
@@ -603,11 +603,18 @@ function stamp(ts, intra) {
     : d.toLocaleDateString('en-IN', { ...IST, day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function legendHtml(row, intra) {
-  if (!row) return '';
+function renderLegend(box, row, intra) {
+  if (!row) { box.replaceChildren(); return; }
   const [ts, o, h, l, c, v] = row;
   const up = c >= o ? '#16a34a' : '#ef4444';
   const vol = v >= 1e7 ? (v / 1e7).toFixed(2) + 'Cr' : v >= 1e5 ? (v / 1e5).toFixed(2) + 'L' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v > 0 ? String(Math.round(v)) : '';
-  const n = (x) => Number(x).toFixed(2);
-  return `<span style="color:#64748b">${stamp(ts, intra)}</span> O <b>${n(o)}</b> H <b style="color:#16a34a">${n(h)}</b> L <b style="color:#ef4444">${n(l)}</b> C <b style="color:${up}">${n(c)}</b>${vol ? ` V <b>${vol}</b>` : ''}`;
+  const el = (tag, text, color) => {
+    const n = document.createElement(tag);
+    n.textContent = text;
+    if (color) n.style.color = color;
+    return n;
+  };
+  const num = (x, color) => el('b', Number(x).toFixed(2), color);
+  box.replaceChildren(el('span', stamp(ts, intra), '#64748b'), ' O ', num(o), ' H ', num(h, '#16a34a'),
+    ' L ', num(l, '#ef4444'), ' C ', num(c, up), ...(vol ? [' V ', el('b', vol)] : []));
 }
