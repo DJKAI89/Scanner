@@ -23,14 +23,6 @@ export function clr(n) {
   return n >= 0 ? 'up' : 'dn';
 }
 
-export function getChgPct(q) {
-  if (!q) return 0;
-  const ltp = q.last_price || 0;
-  const prev = (q.ohlc && q.ohlc.close) || ltp;
-  if (!prev) return 0;
-  return ((ltp - prev) / prev) * 100;
-}
-
 export function interpVIX(vix) {
   if (!vix) return { txt: 'N/A', cls: 'bl', sc: 50 };
   if (vix < 12)  return { txt: 'Very Low 😴',  cls: 'bl', sc: 85 };
