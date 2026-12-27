@@ -181,7 +181,7 @@ function decodeFeedResponse(arrayBuffer) {
   return feeds;
 }
 
-// ── REST polling fallback (15-sec intervals) ──────────────────
+// ── REST polling fallback (5-sec intervals) ──────────────────
 const AUTHORIZE_URLS = [
   'https://api.upstox.com/v3/feed/market-data-feed/authorize',
   'https://api.upstox.com/v3/feed/market-data-streamer/authorize',
@@ -341,9 +341,11 @@ function _startPolling(token, pollFallback) {
   if (!pollFallback) return;
   _stopPolling();
   _setStatus({ wsMode: 'poll', connected: true });
+  let busy = false; // a slow run must not stack on the next tick
   const runPoll = async () => {
     const keys = _allActiveKeys();
-    if (!keys.length || !token) return;
+    if (busy || !keys.length || !token) return;
+    busy = true;
     try {
       const batches = [];
       for (let i = 0; i < keys.length; i += 50) batches.push(keys.slice(i, i + 50));
@@ -358,9 +360,10 @@ function _startPolling(token, pollFallback) {
         _applyPrices(priceMap);
       }
     } catch (e) { /* silent */ }
+    finally { busy = false; }
   };
   runPoll();
-  _store.pollTimer = setInterval(runPoll, 15000);
+  _store.pollTimer = setInterval(runPoll, 5000);
 }
 
 function _disconnectSocket() {
