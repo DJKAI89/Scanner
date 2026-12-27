@@ -51,7 +51,7 @@ function PaneFallback() {
 }
 
 function AppShell() {
-  const { booted, activeTab, logOpen, setLogOpen, logLines, setLogLines, toast } = useApp();
+  const { booted, activeTab, logOpen, logLines, setLogLines, toast } = useApp();
   const [menuOpen, setMenuOpen] = useState(false);
   const [paneKey, setPaneKey] = useState(0); // bump to force-remount pane after an error-boundary retry
 
