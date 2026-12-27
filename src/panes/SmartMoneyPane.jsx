@@ -7,7 +7,7 @@ import { readSmc, istMin, istDay, tileLine } from '../smart/smc';
 import { liveChg } from '../smart/live';
 import '../smart/smart.css';
 
-const SIZES = [40, 80, 150];
+const SIZE = 40; // about 2 API calls per stock: larger lists hit rate limits
 const SESSION_MIN = 375;
 const IDX = [{ key: 'NSE_INDEX|Nifty 50', s: 'NIFTY' }, { key: 'NSE_INDEX|Nifty Bank', s: 'BANKNIFTY' }];
 
@@ -15,7 +15,6 @@ export default function SmartMoneyPane() {
   const { token, stocks, onTokenExpired, marketStatus, setActiveTab, setPendingLookupSymbol } = useApp();
   const accessToken = resolveAccessToken(token);
   const fo = useMemo(() => stocks.filter((s) => s.fo && s.key), [stocks]);
-  const [size, setSize] = useState(40);
   const [quotes, setQuotes] = useState({});   // key -> {ltp, prev, volume} (REST base; live ticks override)
   const [sess, setSess] = useState({});       // key -> { pts:[{m,p}], smc, last }
   const [idx, setIdx] = useState({});
@@ -42,7 +41,7 @@ export default function SmartMoneyPane() {
   const picks = useMemo(() => fo
     .filter((s) => quotes[s.key])
     .sort((a, b) => quotes[b.key].ltp * quotes[b.key].volume - quotes[a.key].ltp * quotes[a.key].volume)
-    .slice(0, size), [fo, quotes, size]);
+    .slice(0, SIZE), [fo, quotes]);
   const pickKey = picks.map((p) => p.key).join(',');
 
   // live ticks for the picked stocks + indices (shared WebSocket; falls back to polling)
@@ -240,8 +239,7 @@ export default function SmartMoneyPane() {
         <span className="sm-pill" style={{ background: liveN ? '#dcfce7' : '#f1f5f9', color: liveN ? '#15803d' : '#64748b' }}>{liveN ? `● LIVE ${liveN}/${rows.length} · ${wsMode === 'poll' ? 'polling every 15s' : connected ? 'WebSocket' : 'connecting'}` : marketStatus?.open ? '… waiting for ticks' : 'Market closed · last session' + (upd ? ' · quotes ' + upd : '')}</span>
       </div>
       <div className="sm-bar">
-        <span className="sm-mu" style={{ fontSize: 12 }}>Most-traded F&O stocks:</span>
-        {SIZES.map((n) => <button key={n} className={'sm-chip' + (size === n ? ' on' : '')} onClick={() => setSize(n)}>{n}</button>)}
+        <span className="sm-mu" style={{ fontSize: 12 }}>Top 40 most-traded F&O stocks</span>
         <button className="sm-chip" onClick={() => { setSess({}); setIdx({}); loadQ(); }}>↻ Reload</button>
       </div>
       {prog && <div><div className="sm-prog"><i style={{ width: (prog.done / prog.total) * 100 + '%' }} /></div><div className="sm-mu" style={{ fontSize: 11 }}>Loading 5-minute candles {prog.done}/{prog.total} (kept gentle on Upstox limits)…</div></div>}

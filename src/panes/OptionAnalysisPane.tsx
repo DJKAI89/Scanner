@@ -95,7 +95,7 @@ export default function OptionAnalysisPane() {
   // ── visible strikes' option instrument keys. Upstox allows one active ──
   // ── feed connection per token — two hooks here would race/starve each ──
   // ── other, which is why the grid previously looked "dead". pollFallback ──
-  // ── is on, so even if WS itself is rejected, REST polling every 15s ──
+  // ── is on, so even if WS itself is rejected, REST polling every 5s ──
   // ── still keeps the grid (and spot/VIX) updating.──
   const [liveGreeks, setLiveGreeks] = useState({});
 
