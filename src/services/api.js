@@ -27,7 +27,7 @@ export function normalizeAccessToken(raw) {
 
 export function getStoredAccessToken() {
   try {
-    return normalizeAccessToken(sessionStorage.getItem('scanner_token') || '');
+    return normalizeAccessToken(localStorage.getItem('scanner_token') || '');
   } catch (e) {
     return '';
   }
