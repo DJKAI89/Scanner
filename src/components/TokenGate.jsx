@@ -96,7 +96,7 @@ export default function TokenGate() {
         </button>
 
         <div style={{ marginTop: 12, fontSize: 10, color: '#94a3b8', textAlign: 'center', lineHeight: 1.6 }}>
-          Token is kept for this browser session only · Paste it again after closing the tab
+          Token is saved on this device · Enter it once a day
         </div>
       </div>
     </div>
