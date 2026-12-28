@@ -669,7 +669,7 @@ export default function SettingsPane() {
               Generate GitHub Token (repo scope) →
             </a>
           </div>
-          <SetRow label="GitHub Token (PAT)" sub="fine-grained token · kept for this session only">
+          <SetRow label="GitHub Token (PAT)" sub="repo scope · stored locally only">
             <input className="set-inp" type="text" placeholder="ghp_xxxx" value={ghLocal.token}
               onChange={e => setGhLocal(p => ({ ...p, token: e.target.value.trim() }))} style={{ width: 140 }} />
           </SetRow>
@@ -780,7 +780,7 @@ export default function SettingsPane() {
               onClick={() => {
                 const v = tokenInput.trim();
                 if (!v || v.length < 20) { showToast('⚠ Token too short', '#dc2626'); return; }
-                sessionStorage.setItem('scanner_token', v);
+                localStorage.setItem('scanner_token', v);
                 localStorage.setItem('scanner_token_date', new Date().toDateString());
                 setTokenInput('');
                 showToast('✅ Token updated! Refresh the page to apply.');
