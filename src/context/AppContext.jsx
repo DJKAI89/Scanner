@@ -17,14 +17,19 @@ import { setMarketHolidays } from '../services/tradeManagement';
   localStorage.setItem('scanner_migrated_v1', '1');
 })();
 
-// Tokens live for this browser session only. Move any saved by older versions, then delete them.
-(function moveTokensToSession() {
-  ['token', 'gh_token'].forEach((k) => {
-    const old = localStorage.getItem(`scanner_${k}`);
-    if (old && !sessionStorage.getItem(`scanner_${k}`)) sessionStorage.setItem(`scanner_${k}`, old);
-    localStorage.removeItem(`scanner_${k}`);
-    localStorage.removeItem(`friday_${k}`);
+// The Upstox token is entered once a day: drop one saved on an earlier day.
+(function expireDailyToken() {
+  // Bring back tokens an earlier build moved to session storage.
+  ['scanner_token', 'scanner_gh_token'].forEach((k) => {
+    const v = sessionStorage.getItem(k);
+    if (v && !localStorage.getItem(k)) localStorage.setItem(k, v);
+    sessionStorage.removeItem(k);
   });
+  const saved = localStorage.getItem('scanner_token_date');
+  if (saved && saved !== new Date().toDateString()) {
+    localStorage.removeItem('scanner_token');
+    localStorage.removeItem('scanner_token_date');
+  }
 })();
 import { interpretFIIDII } from '../services/technical';
 import { pullSettingsFromGH, ghReadMultipleDays, ghMigrateIfNeeded, ghReadIndex, ghReadDay, ghWriteDay, pullAiModelFromGH, pushAiModelToGH, appendAiHistoryToGH, pullAiHistoryFromGH, pullVixHistoryFromGH, pushVixHistoryToGH } from '../services/github';
@@ -39,7 +44,7 @@ const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
   // ── Token ──
-  const [token, setTokenState] = useState(() => sessionStorage.getItem('scanner_token') || '');
+  const [token, setTokenState] = useState(() => localStorage.getItem('scanner_token') || '');
   const [tokenExpired, setTokenExpired] = useState(false);
   const [booted, setBooted] = useState(false);
 
@@ -71,7 +76,7 @@ export function AppProvider({ children }) {
 
   // ── GitHub ──
   const [gh, setGhState] = useState(() => ({
-    token: sessionStorage.getItem('scanner_gh_token') || '',
+    token: localStorage.getItem('scanner_gh_token') || '',
     user:  localStorage.getItem('scanner_gh_user')  || '',
     repo:  localStorage.getItem('scanner_gh_repo')  || '',
   }));
@@ -151,7 +156,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const onTokenExpired = useCallback(() => {
-    sessionStorage.removeItem('scanner_token');
+    localStorage.removeItem('scanner_token');
     localStorage.removeItem('scanner_token_date');
     setTokenState(''); setBooted(false); setTokenExpired(true);
   }, []);
@@ -159,7 +164,7 @@ export function AppProvider({ children }) {
   const saveToken = useCallback((newToken) => {
     const v = normalizeAccessToken(newToken);
     if (!v || v.length < 20) return 'Token too short';
-    sessionStorage.setItem('scanner_token', v);
+    localStorage.setItem('scanner_token', v);
     localStorage.setItem('scanner_token_date', new Date().toDateString());
     setTokenState(v); setTokenExpired(false); setBooted(true);
     if (gh?.token && gh?.user && gh?.repo) syncUpstoxTokenToGithub(gh, v, lg, showToast);
@@ -167,7 +172,7 @@ export function AppProvider({ children }) {
   }, [gh, lg, showToast]);
 
   const clearToken = useCallback(() => {
-    sessionStorage.removeItem('scanner_token');
+    localStorage.removeItem('scanner_token');
     localStorage.removeItem('scanner_token_date');
     localStorage.removeItem('scanner_user_name');
     localStorage.removeItem('scanner_user_id');
@@ -188,7 +193,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const saveGh = useCallback((newGh) => {
-    sessionStorage.setItem('scanner_gh_token', newGh.token || '');
+    localStorage.setItem('scanner_gh_token', newGh.token || '');
     localStorage.setItem('scanner_gh_user',  newGh.user  || '');
     localStorage.setItem('scanner_gh_repo',  newGh.repo  || '');
     setGhState(newGh);
@@ -653,7 +658,7 @@ export function AppProvider({ children }) {
       // 2. Pull GH settings 2s after profile (same timing as HTML)
       setTimeout(async () => {
         const currentGH = {
-          token: sessionStorage.getItem('scanner_gh_token') || '',
+          token: localStorage.getItem('scanner_gh_token') || '',
           user:  localStorage.getItem('scanner_gh_user')  || '',
           repo:  localStorage.getItem('scanner_gh_repo')  || '',
         };
@@ -683,7 +688,7 @@ export function AppProvider({ children }) {
       if (cached) { setUserName(cached); setUserId(localStorage.getItem('scanner_user_id') || ''); }
       // Still load stocks/FII even if profile fails
       setTimeout(() => {
-        const g = { token: sessionStorage.getItem('scanner_gh_token') || '', user: localStorage.getItem('scanner_gh_user') || '', repo: localStorage.getItem('scanner_gh_repo') || '' };
+        const g = { token: localStorage.getItem('scanner_gh_token') || '', user: localStorage.getItem('scanner_gh_user') || '', repo: localStorage.getItem('scanner_gh_repo') || '' };
         if (g.token) {
           loadStocks(g); loadFIIDII(g); loadVixHistory(g, token); ghMigrateIfNeeded(g, lg);
           scheduleMlRefresh(g, mlModels ? 20000 : 12000, shouldForceMlToday());
