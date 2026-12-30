@@ -6,6 +6,7 @@ import { trackView } from '../utils/neuronTrack';
 import {
   hasGh, readForecast, dispatchForecast, latestRun, activeRuns, checkHolding,
 } from '../services/neuronService';
+import NeuronWatchlist from '../components/NeuronWatchlist';
 
 // Light colours only — the app's dark theme inverts the page, so nothing here sets a dark background.
 const ALGOS = [
@@ -446,6 +447,8 @@ export default function NeuronPane() {
       {/* ── Controls ── */}
       <div style={mobile ? undefined : { flex: '0 0 280px', maxWidth: '100%', minWidth: 0 }}>
         {searchCard}
+
+        {hasGh(gh) && <NeuronWatchlist gh={gh} userId={userId} inst={inst} onPick={pick} />}
 
         {!mobile && data && (
           <Card title="Algorithm">
