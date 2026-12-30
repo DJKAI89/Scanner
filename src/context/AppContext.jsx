@@ -35,6 +35,7 @@ import { interpretFIIDII } from '../services/technical';
 import { pullSettingsFromGH, ghReadMultipleDays, ghMigrateIfNeeded, ghReadIndex, ghReadDay, ghWriteDay, pullAiModelFromGH, pushAiModelToGH, appendAiHistoryToGH, pullAiHistoryFromGH, pullVixHistoryFromGH, pushVixHistoryToGH } from '../services/github';
 import { fetchQ, resolveAccessToken } from '../services/api';
 import { syncUpstoxTokenToGithub } from '../services/githubSecretSync';
+import { codeRepoInfo } from '../smart/swingLabService';
 import { trainSignalMlModels, buildModelSnapshot, setLivePickSegments } from '../services/mlRanking';
 import { computeConfCalibration, computeAdaptWeights } from '../services/learnedAdjust';
 import { isClosed, isWin } from '../services/outcome.js';
@@ -167,7 +168,10 @@ export function AppProvider({ children }) {
     localStorage.setItem('scanner_token', v);
     localStorage.setItem('scanner_token_date', new Date().toDateString());
     setTokenState(v); setTokenExpired(false); setBooted(true);
-    if (gh?.token && gh?.user && gh?.repo) syncUpstoxTokenToGithub(gh, v, lg, showToast);
+    if (gh?.token && gh?.user && gh?.repo) {
+      syncUpstoxTokenToGithub(gh, v, lg, showToast);
+      syncUpstoxTokenToGithub({ token: gh.token, ...codeRepoInfo() }, v, lg, showToast);
+    }
     return null;
   }, [gh, lg, showToast]);
 
@@ -198,7 +202,10 @@ export function AppProvider({ children }) {
     localStorage.setItem('scanner_gh_repo',  newGh.repo  || '');
     setGhState(newGh);
     const accessToken = resolveAccessToken(token);
-    if (newGh?.token && newGh?.user && newGh?.repo && accessToken) syncUpstoxTokenToGithub(newGh, accessToken, lg, showToast);
+    if (newGh?.token && newGh?.user && newGh?.repo && accessToken) {
+      syncUpstoxTokenToGithub(newGh, accessToken, lg, showToast);
+      syncUpstoxTokenToGithub({ token: newGh.token, ...codeRepoInfo() }, accessToken, lg, showToast);
+    }
   }, [token, lg, showToast]);
 
   const setActiveTab = useCallback((tab) => {
