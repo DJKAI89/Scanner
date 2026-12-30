@@ -54,6 +54,17 @@ def upstox_daily(key, token):
         hint = " — Upstox token expired, log in to the Scanner once to re-sync it" if e.code == 401 else ""
         raise SystemExit(f"Upstox candles HTTP {e.code}{hint} {detail}".strip())
     candles = (body.get("data") or {}).get("candles") or []
+    # After the close, the historical feed may not have today's bar yet: take it from the intraday feed.
+    now = datetime.now(IST)
+    if (now.hour, now.minute) >= (15, 30):
+        intra = f"https://api.upstox.com/v3/historical-candle/intraday/{urllib.parse.quote(key, safe='')}/days/1"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(intra, headers=dict(req.header_items())), timeout=60) as r:
+                today = (json.load(r).get("data") or {}).get("candles") or []
+            have = {str(c[0])[:10] for c in candles}
+            candles = [c for c in today if str(c[0])[:10] not in have] + candles
+        except (urllib.error.URLError, ValueError) as e:
+            log(f"today's candle unavailable: {e}")
     if len(candles) < 400:
         raise SystemExit(f"Only {len(candles)} daily candles for {key} — not enough history to train")
     return candles
